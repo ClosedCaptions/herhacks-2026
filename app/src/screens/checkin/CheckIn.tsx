@@ -1,5 +1,14 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { saveCheckIn } from '../../data/storage'
 import type { Symptoms } from '../../shared/types'
+import {
+  MAX_RECORD_SECONDS,
+  MIN_CONFIDENCE,
+  readVoiceCheckIn,
+  startRecording,
+  voiceSupported,
+  type Recorder,
+} from './voice'
 
 export interface CheckInProps {
   title: string
@@ -12,6 +21,28 @@ const SLIDERS: { key: SliderKey; label: string; hint: string }[] = [
   { key: 'tingling', label: 'Tingling', hint: 'Pins and needles in your fingers' },
   { key: 'numbness', label: 'Numbness', hint: 'Fingers feel dull or "asleep"' },
   { key: 'pain', label: 'Pain', hint: 'Aching or sharp pain in hand or wrist' },
+]
+
+const pad = (n: number) => String(n).padStart(2, '0')
+const toInputDate = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+const daysAgo = (n: number) => {
+  const d = new Date()
+  d.setDate(d.getDate() - n)
+  return toInputDate(d)
+}
+
+/** Today keeps the current time; a past day is recorded at midday. */
+function dateFromInput(value: string): Date {
+  const now = new Date()
+  if (!value || value >= toInputDate(now)) return now
+  const [y, m, d] = value.split('-').map(Number)
+  return new Date(y, m - 1, d, 12, 0, 0)
+}
+
+const DATE_CHOICES = [
+  { label: 'Today', days: 0 },
+  { label: 'Yesterday', days: 1 },
+  { label: '2 days ago', days: 2 },
 ]
 
 function describe(value: number): string {
@@ -36,6 +67,51 @@ export function CheckIn({ title, onSubmit }: CheckInProps) {
   const [values, setValues] = useState<Record<SliderKey, number>>({ tingling: 0, numbness: 0, pain: 0 })
   const [wokeAtNight, setWokeAtNight] = useState<boolean | null>(null)
 
+  const [dateValue, setDateValue] = useState(() => toInputDate(new Date()))
+  const [voice, setVoice] = useState<'idle' | 'recording' | 'processing'>('idle')
+  const [secondsLeft, setSecondsLeft] = useState(MAX_RECORD_SECONDS)
+  const [voiceMessage, setVoiceMessage] = useState('')
+  const recorderRef = useRef<Recorder | null>(null)
+  const tickRef = useRef<number | undefined>(undefined)
+
+  useEffect(
+    () => () => {
+      window.clearInterval(tickRef.current)
+      recorderRef.current?.stop()
+    },
+    [],
+  )
+
+  const startVoice = async () => {
+    setVoiceMessage('')
+    try {
+      const rec = await startRecording()
+      recorderRef.current = rec
+      setVoice('recording')
+      setSecondsLeft(MAX_RECORD_SECONDS)
+      tickRef.current = window.setInterval(() => setSecondsLeft((n) => Math.max(0, n - 1)), 1000)
+      const audio = await rec.done
+      window.clearInterval(tickRef.current)
+      recorderRef.current = null
+      setVoice('processing')
+      const result = await readVoiceCheckIn(audio)
+      setVoice('idle')
+      if (result && result.confidence >= MIN_CONFIDENCE) {
+        setValues({ tingling: result.symptoms.tingling, numbness: result.symptoms.numbness, pain: result.symptoms.pain })
+        setWokeAtNight(result.symptoms.wokeAtNight)
+        if (result.date && result.date <= toInputDate(new Date())) setDateValue(result.date)
+        setVoiceMessage(`Here is what I heard${result.notes ? `: "${result.notes}"` : ''}. Please check the day and sliders below and change anything that is not right.`)
+      } else {
+        setVoiceMessage("Sorry, I couldn't catch that clearly. Please use the sliders below instead.")
+      }
+    } catch {
+      window.clearInterval(tickRef.current)
+      recorderRef.current = null
+      setVoice('idle')
+      setVoiceMessage('I could not use the microphone. Please use the sliders below instead.')
+    }
+  }
+
   const set = (key: SliderKey, v: number) =>
     setValues((prev) => ({ ...prev, [key]: Math.min(10, Math.max(0, v)) }))
 
@@ -46,6 +122,74 @@ export function CheckIn({ title, onSubmit }: CheckInProps) {
       <p className="mt-3 text-lg text-slate-700">
         Rate how your hand feels right now, from 0 (nothing) to 10 (worst). Tap − / + or drag the slider.
       </p>
+
+      {voiceSupported() && (
+        <div className="mt-6 rounded-2xl bg-orange-50 p-5">
+          {voice === 'recording' ? (
+            <button
+              type="button"
+              onClick={() => recorderRef.current?.stop()}
+              className="h-20 w-full rounded-2xl bg-orange-700 px-6 text-2xl font-bold text-white hover:bg-orange-800 focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-teal-700"
+            >
+              ⏹ Listening… tap to finish ({secondsLeft}s)
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={startVoice}
+              disabled={voice === 'processing'}
+              className="h-20 w-full rounded-2xl bg-white px-6 text-2xl font-bold text-orange-900 ring-2 ring-orange-700 hover:bg-orange-100 focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-teal-700 disabled:opacity-60"
+            >
+              {voice === 'processing' ? 'Reading your answer…' : '🎤 Tell me how your hands feel'}
+            </button>
+          )}
+          <p className="mt-3 text-base text-slate-700">
+            Say a few words, for example: "tingling about a 5, numbness mild, no pain, and my hand woke me last
+            night." Up to {MAX_RECORD_SECONDS} seconds. Your recording is sent to Google Gemini to read the numbers
+            and is not saved by this app.
+          </p>
+          <p className="mt-2 text-lg font-medium text-orange-950" role="status" aria-live="polite">
+            {voiceMessage}
+          </p>
+        </div>
+      )}
+
+      <fieldset className="mt-6 rounded-2xl bg-teal-50/60 p-5">
+        <legend className="px-1 text-2xl font-semibold text-teal-950">Which day is this for?</legend>
+        <div className="mt-3 grid gap-3 sm:grid-cols-3">
+          {DATE_CHOICES.map(({ label, days }) => {
+            const value = daysAgo(days)
+            const selected = dateValue === value
+            return (
+              <button
+                key={label}
+                type="button"
+                aria-pressed={selected}
+                onClick={() => setDateValue(value)}
+                className={`h-16 rounded-2xl text-xl font-bold ring-2 focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-teal-700 ${
+                  selected ? 'bg-teal-800 text-white ring-teal-800' : 'bg-white text-teal-950 ring-teal-700/40 hover:bg-teal-100'
+                }`}
+              >
+                {selected ? '✓ ' : ''}
+                {label}
+              </button>
+            )
+          })}
+        </div>
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <label htmlFor="checkin-date" className="text-lg font-medium text-teal-950">
+            Or pick another date:
+          </label>
+          <input
+            id="checkin-date"
+            type="date"
+            max={toInputDate(new Date())}
+            value={dateValue}
+            onChange={(e) => e.target.value && setDateValue(e.target.value)}
+            className="h-14 rounded-xl bg-white px-4 text-lg text-teal-950 ring-2 ring-teal-700/40 focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-teal-700"
+          />
+        </div>
+      </fieldset>
 
       <div className="mt-8 space-y-8">
         {SLIDERS.map(({ key, label, hint }) => {
@@ -135,7 +279,11 @@ export function CheckIn({ title, onSubmit }: CheckInProps) {
         <button
           type="button"
           className="h-20 flex-1 rounded-2xl bg-teal-800 px-6 text-2xl font-bold text-white hover:bg-teal-900 focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-teal-700"
-          onClick={() => onSubmit({ ...values, wokeAtNight: wokeAtNight ?? false })}
+          onClick={() => {
+            const symptoms: Symptoms = { ...values, wokeAtNight: wokeAtNight ?? false }
+            saveCheckIn(symptoms, dateFromInput(dateValue)) // shows on the dashboard right away
+            onSubmit(symptoms)
+          }}
         >
           Continue
         </button>

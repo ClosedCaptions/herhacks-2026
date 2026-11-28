@@ -10,7 +10,7 @@ import {
   YAxis,
 } from 'recharts'
 import { getSafetyFlag, getWeeklySummary, getWeeklySummaryAI, positionLabel, type WeeklySummary } from '../../coach/coach'
-import { clearAll, getSessions, loadDemoData } from '../../data/storage'
+import { DEMO_SCENARIOS, clearAll, getCheckIns, getSessions, loadDemoData, type DemoScenario } from '../../data/storage'
 import type { Session, Symptoms, TendonPosition } from '../../shared/types'
 
 export interface DashboardProps {
@@ -102,18 +102,30 @@ function DataTable({ head, rows }: { head: string[]; rows: (string | number)[][]
 
 export function Dashboard({ onStartSession }: DashboardProps) {
   const [sessions, setSessions] = useState<Session[]>(() => getSessions())
+  const [checkIns, setCheckIns] = useState(() => getCheckIns())
+  const [scenario, setScenario] = useState<DemoScenario>('improving')
   const [confirmClear, setConfirmClear] = useState(false)
 
-  const refresh = () => setSessions(getSessions())
+  const refresh = () => {
+    setSessions(getSessions())
+    setCheckIns(getCheckIns())
+  }
+  const loadScenario = () => {
+    loadDemoData(scenario)
+    refresh()
+  }
 
-  const symptomData = useMemo(
-    () =>
-      sessions.flatMap((s) => {
+  // Session readings and stand-alone check-ins, in time order.
+  const symptomData = useMemo(() => {
+    const points = [
+      ...sessions.flatMap((s) => {
         const r = reading(s)
-        return r ? [{ date: dateLabel(s.completedAt), Tingling: r.tingling, Numbness: r.numbness, Pain: r.pain }] : []
+        return r ? [{ at: s.completedAt, r }] : []
       }),
-    [sessions],
-  )
+      ...checkIns.map((c) => ({ at: c.recordedAt, r: c.symptoms })),
+    ].sort((a, b) => a.at.localeCompare(b.at))
+    return points.map(({ at, r }) => ({ date: dateLabel(at), Tingling: r.tingling, Numbness: r.numbness, Pain: r.pain }))
+  }, [sessions, checkIns])
 
   const formData = useMemo(
     () =>
@@ -148,14 +160,38 @@ export function Dashboard({ onStartSession }: DashboardProps) {
   const weekly = aiWeekly ?? templateWeekly
   const safety = useMemo(() => getSafetyFlag(sessions), [sessions])
   const streak = useMemo(() => computeStreak(sessions), [sessions])
-  const latest = sessions[sessions.length - 1]
+  const latest: Session | undefined = sessions[sessions.length - 1]
 
   const primaryBtn =
     'rounded-2xl px-6 py-4 text-xl font-bold text-white focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-teal-700'
   const secondaryBtn =
     'rounded-2xl bg-white px-6 py-4 text-lg font-semibold text-teal-900 ring-2 ring-teal-700/40 hover:bg-teal-50 focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-teal-700'
 
-  if (!sessions.length) {
+  const demoLoader = (
+    <div className="flex flex-wrap items-center justify-center gap-3">
+      <label className="sr-only" htmlFor="demo-scenario">
+        Demo scenario
+      </label>
+      <select
+        id="demo-scenario"
+        value={scenario}
+        onChange={(e) => setScenario(e.target.value as DemoScenario)}
+        className="rounded-2xl bg-white px-4 py-4 text-lg font-semibold text-teal-900 ring-2 ring-teal-700/40 focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-teal-700"
+        title={DEMO_SCENARIOS[scenario].description}
+      >
+        {(Object.keys(DEMO_SCENARIOS) as DemoScenario[]).map((k) => (
+          <option key={k} value={k}>
+            {DEMO_SCENARIOS[k].label}
+          </option>
+        ))}
+      </select>
+      <button className={secondaryBtn} onClick={loadScenario}>
+        Load demo data
+      </button>
+    </div>
+  )
+
+  if (!sessions.length && !checkIns.length) {
     return (
       <section className="rounded-3xl bg-white p-8 text-center shadow-sm ring-1 ring-teal-900/5 sm:p-12">
         <p className="text-base font-semibold uppercase tracking-[0.18em] text-teal-800">Dashboard</p>
@@ -168,15 +204,7 @@ export function Dashboard({ onStartSession }: DashboardProps) {
           <button className={`${primaryBtn} bg-orange-700 hover:bg-orange-800`} onClick={onStartSession}>
             Start a session
           </button>
-          <button
-            className={secondaryBtn}
-            onClick={() => {
-              loadDemoData()
-              refresh()
-            }}
-          >
-            Load demo data
-          </button>
+          {demoLoader}
         </div>
       </section>
     )
@@ -193,15 +221,7 @@ export function Dashboard({ onStartSession }: DashboardProps) {
           <button className={`${primaryBtn} bg-orange-700 hover:bg-orange-800`} onClick={onStartSession}>
             Start a session
           </button>
-          <button
-            className={secondaryBtn}
-            onClick={() => {
-              loadDemoData()
-              refresh()
-            }}
-          >
-            Load demo data
-          </button>
+          {demoLoader}
           {confirmClear ? (
             <button
               className={`${secondaryBtn} !text-orange-900 !ring-orange-700`}
@@ -229,6 +249,8 @@ export function Dashboard({ onStartSession }: DashboardProps) {
         </div>
       )}
 
+      {latest && (
+        <>
       <div className="grid gap-4 sm:grid-cols-3">
         <div className="rounded-3xl bg-teal-800 p-6 text-white">
           <p className="text-lg">Current streak</p>
@@ -243,7 +265,7 @@ export function Dashboard({ onStartSession }: DashboardProps) {
         <div className="rounded-3xl bg-white p-6 ring-1 ring-teal-900/10">
           <p className="text-lg text-slate-700">Latest form score</p>
           <p className="text-5xl font-bold text-teal-950">
-            {Math.round(latest.formScore)}
+            {latest && Math.round(latest.formScore)}
             <span className="text-2xl font-semibold text-slate-600"> /100</span>
           </p>
         </div>
@@ -261,6 +283,9 @@ export function Dashboard({ onStartSession }: DashboardProps) {
           {weekly.focus_next_week}
         </p>
       </Card>
+
+        </>
+      )}
 
       <Card title="Symptoms over time" note="Lower is better (0 = none, 10 = worst), from your check-ins.">
         {symptomData.length ? (
@@ -289,6 +314,8 @@ export function Dashboard({ onStartSession }: DashboardProps) {
         )}
       </Card>
 
+      {latest && (
+        <>
       <Card title="Form score by position" note="Higher is better (0–100).">
         <div className="h-96 w-full" role="img" aria-label="Line chart of form score for each hand position over time">
           <ResponsiveContainer width="100%" height="100%">
@@ -338,6 +365,9 @@ export function Dashboard({ onStartSession }: DashboardProps) {
             rows={gripData.map((d) => [d.date, d.Max, d.Average ?? '–'])}
           />
         </Card>
+      )}
+
+        </>
       )}
 
       <p className="px-2 text-base text-slate-600">
