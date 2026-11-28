@@ -26,8 +26,8 @@ import {
   type FingerKey,
   type JointAngles,
 } from '../../data/storage'
-import { HAND_LANDMARK, HandTrackingPreview, angleDegrees, calculateFingerAngles, distance3D } from '../../tracking'
-import type { HandPoint } from '../../tracking'
+import { HAND_LANDMARK, HandTrackingPreview, HandTubesView, angleDegrees, calculateFingerAngles, distance3D } from '../../tracking'
+import type { HandPoint, TrackedHand } from '../../tracking'
 import type { HandTrackingFrame } from '../../tracking'
 
 const JOINTS: JointName[] = ['mcp', 'pip', 'dip']
@@ -167,10 +167,12 @@ function measureThumb(lm: HandPoint[]): ThumbPose {
 /** Live check of the user's hand against a custom exercise, finger by finger. */
 function Practice({ exercise }: { exercise: CustomExercise }) {
   const [measured, setMeasured] = useState<Measured | null>(null)
+  const [liveHand, setLiveHand] = useState<TrackedHand | null>(null)
   const smooth = useRef<Measured | null>(null)
   const lastUpdate = useRef(0)
 
   const onFrame = (frame: HandTrackingFrame) => {
+    setLiveHand(frame.hands[0] ?? null) // every frame, so the 3D hand moves smoothly
     const now = performance.now()
     if (now - lastUpdate.current < 150) return
     lastUpdate.current = now
@@ -200,9 +202,21 @@ function Practice({ exercise }: { exercise: CustomExercise }) {
   const thumbCheck = measured ? checkThumb(exercise.thumb, measured.thumb, CLOSE_BAND) : null
   const overall = check && thumbCheck ? Math.round((check.matchScore * 4 + thumbCheck.matchScore) / 5) : 0
 
+  // Colour each tracked joint on the camera view: green = on target, amber = close, coral = off.
+  const jointColors: Record<number, string> = {}
+  if (check) {
+    const COLORS = { ok: '#2eae75', close: '#d49322', off: '#e0533d' }
+    const START: Record<FingerKey, number> = { index: 5, middle: 9, ring: 13, little: 17 }
+    for (const fc of check.fingers) fc.joints.forEach((j, i) => (jointColors[START[fc.finger] + i] = COLORS[j.status]))
+  }
+
   return (
-    <div className="mt-4 grid items-start gap-4 lg:grid-cols-2">
-      <HandTrackingPreview autoStart onFrame={onFrame} />
+    <div className="mt-4 space-y-4">
+      <div className="grid items-start gap-4 lg:grid-cols-2">
+        <HandTrackingPreview autoStart onFrame={onFrame} jointColors={jointColors} />
+        <HandTubesView hand={liveHand} />
+      </div>
+      <div className="grid items-start gap-4 lg:grid-cols-2">
       <div aria-live="polite" className="rounded-2xl bg-white p-4 ring-1 ring-teal-900/10">
         {!check ? (
           <p className="text-lg text-slate-700">Hold one hand in view of the camera to get feedback.</p>
@@ -237,6 +251,8 @@ function Practice({ exercise }: { exercise: CustomExercise }) {
             </ul>
           </>
         )}
+      </div>
+      <DemoHand custom={{ name: exercise.name, fingers: exercise.fingers, thumb: exercise.thumb, tip: exercise.tip }} />
       </div>
     </div>
   )
