@@ -137,16 +137,28 @@ const voiceSchema = {
     pain: { type: Type.INTEGER, description: '0 (none) to 10 (worst)' },
     woke_at_night: { type: Type.BOOLEAN, description: 'Whether symptoms woke the speaker last night' },
     notes: { type: Type.STRING, description: 'One short sentence summarising what the speaker said' },
+    date: { type: Type.STRING, description: 'The day the speaker is describing, as YYYY-MM-DD. Empty string if no day was mentioned.' },
     confidence: { type: Type.NUMBER, description: '0 to 1: how sure you are that the numbers reflect what was said' },
   },
-  required: ['tingling', 'numbness', 'pain', 'woke_at_night', 'notes', 'confidence'],
+  required: ['tingling', 'numbness', 'pain', 'woke_at_night', 'notes', 'date', 'confidence'],
 }
 
-const VOICE_PROMPT =
+const voicePrompt = (today: string, weekday: string) =>
+  `Today is ${weekday}, ${today}. ` +
   'The attached audio is a person describing how their hands feel today (carpal tunnel symptoms). ' +
   'Extract tingling, numbness and pain as whole numbers from 0 (none) to 10 (worst), and whether symptoms woke them last night. ' +
   'Use only what they actually said. If a symptom was not mentioned, use 0 for it and lower your confidence. ' +
+  'If the speaker says which day they are describing (for example "yesterday", "two days ago", "last Monday", "on the 5th"), return that day as YYYY-MM-DD, never a future date; if they do not mention a day, return an empty string for date. ' +
   'If the audio is silent, unclear or unrelated, set confidence below 0.3. Do not diagnose or give advice.'
+
+/** Accept a YYYY-MM-DD no later than today and no more than 60 days back; otherwise ''. */
+function validPastDate(value: unknown, today: string): string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return ''
+  const t = new Date(`${today}T12:00:00`).getTime()
+  const d = new Date(`${value}T12:00:00`).getTime()
+  if (!Number.isFinite(d) || d > t || t - d > 60 * 86_400_000) return ''
+  return value
+}
 
 // Raw audio body (webm/ogg/mp4). Never stored; only forwarded to Gemini.
 app.post('/api/checkin-voice', express.raw({ type: () => true, limit: '8mb' }), async (req, res) => {
@@ -154,9 +166,12 @@ app.post('/api/checkin-voice', express.raw({ type: () => true, limit: '8mb' }), 
   if (!Buffer.isBuffer(audio) || audio.length < 500) return res.status(400).json({ error: 'audio required' })
   if (!ai) return res.status(503).json({ error: 'AI not configured' })
   const mimeType = (req.headers['content-type'] ?? 'audio/webm').split(';')[0].trim() || 'audio/webm'
+  const header = String(req.headers['x-today'] ?? '')
+  const today = /^\d{4}-\d{2}-\d{2}$/.test(header) ? header : new Date().toISOString().slice(0, 10)
+  const weekday = new Date(`${today}T12:00:00`).toLocaleDateString('en-US', { weekday: 'long' })
   try {
     const out = await generate(
-      [{ role: 'user', parts: [{ text: VOICE_PROMPT }, { inlineData: { mimeType, data: audio.toString('base64') } }] }],
+      [{ role: 'user', parts: [{ text: voicePrompt(today, weekday) }, { inlineData: { mimeType, data: audio.toString('base64') } }] }],
       voiceSchema,
       9000,
     )
@@ -166,6 +181,7 @@ app.post('/api/checkin-voice', express.raw({ type: () => true, limit: '8mb' }), 
       numbness: n(out.numbness),
       pain: n(out.pain),
       woke_at_night: out.woke_at_night === true,
+      date: validPastDate(out.date, today),
       notes: typeof out.notes === 'string' ? out.notes : '',
       confidence: Math.min(1, Math.max(0, Number(out.confidence) || 0)),
     })

@@ -99,7 +99,8 @@ export function CheckIn({ title, onSubmit }: CheckInProps) {
       if (result && result.confidence >= MIN_CONFIDENCE) {
         setValues({ tingling: result.symptoms.tingling, numbness: result.symptoms.numbness, pain: result.symptoms.pain })
         setWokeAtNight(result.symptoms.wokeAtNight)
-        setVoiceMessage(`Here is what I heard${result.notes ? `: "${result.notes}"` : ''}. Please check the sliders below and change anything that is not right.`)
+        if (result.date && result.date <= toInputDate(new Date())) setDateValue(result.date)
+        setVoiceMessage(`Here is what I heard${result.notes ? `: "${result.notes}"` : ''}. Please check the day and sliders below and change anything that is not right.`)
       } else {
         setVoiceMessage("Sorry, I couldn't catch that clearly. Please use the sliders below instead.")
       }

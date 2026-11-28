@@ -8,7 +8,15 @@ export const MIN_CONFIDENCE = 0.6
 export interface VoiceResult {
   symptoms: Symptoms
   notes: string
+  /** YYYY-MM-DD the user mentioned, or '' if none. */
+  date: string
   confidence: number
+}
+
+function localToday(): string {
+  const d = new Date()
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 
 export function voiceSupported(): boolean {
@@ -58,6 +66,7 @@ export async function readVoiceCheckIn(audio: Blob): Promise<VoiceResult | null>
     return {
       symptoms: { tingling: 4, numbness: 3, pain: 2, wokeAtNight: true },
       notes: 'Sample result (demo mode): some tingling, mild numbness, woke once last night.',
+      date: '',
       confidence: 0.9,
     }
   }
@@ -66,7 +75,7 @@ export async function readVoiceCheckIn(audio: Blob): Promise<VoiceResult | null>
   try {
     const res = await fetch('/api/checkin-voice', {
       method: 'POST',
-      headers: { 'Content-Type': audio.type || 'audio/webm' },
+      headers: { 'Content-Type': audio.type || 'audio/webm', 'X-Today': localToday() },
       body: audio,
       signal: controller.signal,
     })
@@ -80,6 +89,7 @@ export async function readVoiceCheckIn(audio: Blob): Promise<VoiceResult | null>
     return {
       symptoms: { tingling, numbness, pain, wokeAtNight: d.woke_at_night === true },
       notes: typeof d.notes === 'string' ? d.notes : '',
+      date: typeof d.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.date) ? d.date : '',
       confidence: d.confidence,
     }
   } catch {
