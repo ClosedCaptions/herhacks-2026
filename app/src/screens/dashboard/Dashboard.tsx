@@ -15,10 +15,11 @@ import { DEMO_SCENARIOS, clearAll, getCheckIns, getCustomExercises, getSessions,
 import type { Session, Symptoms, TendonPosition } from '../../shared/types'
 import { CustomExercises } from './CustomExercises'
 import { EvaluateExercise } from './EvaluateExercise'
-import { FindCare } from './FindCare'
 
 export interface DashboardProps {
   onStartSession?: () => void
+  /** Opens the Find care tab. */
+  onFindCare?: () => void
 }
 
 const TEAL = '#0f766e'
@@ -107,7 +108,7 @@ function DataTable({ head, rows }: { head: string[]; rows: (string | number)[][]
   )
 }
 
-export function Dashboard({ onStartSession }: DashboardProps) {
+export function Dashboard({ onStartSession, onFindCare }: DashboardProps) {
   const [sessions, setSessions] = useState<Session[]>(() => getSessions())
   const [checkIns, setCheckIns] = useState(() => getCheckIns())
   const [scenario, setScenario] = useState<DemoScenario>('improving')
@@ -224,9 +225,6 @@ export function Dashboard({ onStartSession }: DashboardProps) {
         </div>
       </section>
       <EvaluateExercise sessions={sessions} />
-      <section className="rounded-3xl bg-white p-6 shadow-sm ring-1 ring-teal-900/5 sm:p-8">
-        <FindCare />
-      </section>
       <CustomExercises />
       </div>
     )
@@ -268,7 +266,15 @@ export function Dashboard({ onStartSession }: DashboardProps) {
         <div role="note" className="rounded-3xl border-2 border-orange-400 bg-orange-50 p-6">
           <h3 className="text-xl font-semibold text-orange-900">Worth a conversation with a professional</h3>
           <p className="mt-1 text-lg text-orange-950">{safety}</p>
-          <FindCare compact />
+          {onFindCare && (
+            <button
+              type="button"
+              className="mt-4 rounded-2xl bg-orange-700 px-6 py-4 text-lg font-semibold text-white hover:bg-orange-800 focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-teal-700"
+              onClick={onFindCare}
+            >
+              Find care near me
+            </button>
+          )}
         </div>
       )}
 
@@ -410,9 +416,6 @@ export function Dashboard({ onStartSession }: DashboardProps) {
       )}
 
       <EvaluateExercise sessions={sessions} />
-      <section className="rounded-3xl bg-white p-6 shadow-sm ring-1 ring-teal-900/5 sm:p-8">
-        <FindCare />
-      </section>
       <CustomExercises />
 
       <p className="px-2 text-base text-slate-600">

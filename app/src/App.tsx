@@ -4,13 +4,14 @@ import { Dashboard } from './screens/dashboard/Dashboard'
 import { Exercise } from './screens/exercise/Exercise'
 import { SessionComplete } from './screens/dashboard/SessionComplete'
 import { ChooseExercise } from './screens/dashboard/ChooseExercise'
+import { FindCarePage } from './screens/dashboard/FindCarePage'
 import { CustomSession } from './screens/dashboard/CustomSession'
 import { buildCustomSession, type CustomResult } from './data/customSession'
 import { getCustomExercises, saveSession, type CustomExercise } from './data/storage'
 import type { SessionRecorder } from './data/sessionRecorder'
 import type { Session, Symptoms } from './shared/types'
 
-type Screen = 'dashboard' | 'choose' | 'pre-checkin' | 'exercise' | 'post-checkin' | 'complete'
+type Screen = 'dashboard' | 'care' | 'choose' | 'pre-checkin' | 'exercise' | 'post-checkin' | 'complete'
 
 function createSession(symptomsBefore: Symptoms | null, symptomsAfter: Symptoms | null): Session {
   return {
@@ -86,6 +87,12 @@ function App() {
             >
               Check in
             </button>
+            <button
+              className="rounded-lg px-4 py-2 text-sm font-semibold text-teal-800 hover:bg-teal-50"
+              onClick={() => setScreen('care')}
+            >
+              Find care
+            </button>
           </nav>
         </div>
       </header>
@@ -96,7 +103,8 @@ function App() {
             Build a steady, comfortable practice.
           </h1>
         </div>
-        {screen === 'dashboard' && <Dashboard onStartSession={startSession} />}
+        {screen === 'dashboard' && <Dashboard onStartSession={startSession} onFindCare={() => setScreen('care')} />}
+        {screen === 'care' && <FindCarePage />}
         {screen === 'choose' && (
           <ChooseExercise
             exercises={getCustomExercises()}
@@ -119,7 +127,7 @@ function App() {
           ))}
         {screen === 'post-checkin' && <CheckIn title="How does your hand feel now?" onSubmit={submitPostCheckIn} />}
         {screen === 'complete' && completedSession && (
-          <SessionComplete session={completedSession} />
+          <SessionComplete session={completedSession} onFindCare={() => setScreen('care')} />
         )}
       </main>
     </div>
