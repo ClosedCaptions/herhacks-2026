@@ -29,3 +29,9 @@ Total search time is capped at 8 s, then the saved file in `cache/` is returned.
 ## Refresh the saved demo results
 
     server\webrouter_service\.venv\Scripts\python server\webrouter_service\service.py --save "Waterloo, Ontario"
+
+## Exercise pictures
+
+`GET /exercise-images?q=hook fist hand exercise` searches the web through the same fallback chain, then reads each
+page's preview picture. The Node server exposes it as `POST /api/exercise-images`, and proxies a chosen picture through
+`GET /api/image-proxy?url=...` (public http/https images only) so it can be cropped in the browser.

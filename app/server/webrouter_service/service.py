@@ -3,6 +3,7 @@
 Listens on localhost:8788 (stdlib http.server, no web framework).
 
     GET /clinics?city=Waterloo,%20Ontario[&force_fail=nimble]
+    GET /exercise-images?q=hook%20fist[&force_fail=nimble]
     GET /health
 
 Search runs through an explicit fallback chain, tried in order, and the response reports it:
@@ -23,9 +24,12 @@ import re
 import sys
 import threading
 import time
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urljoin, urlparse
 
 HERE = Path(__file__).resolve().parent
 CACHE_DIR = HERE / "cache"
@@ -101,17 +105,18 @@ def provider_chain() -> list[str]:
     return chain
 
 
-def search_with(router, provider: str, city: str, deadline: float):
+def search_with(router, provider: str, city: str, deadline: float, queries: list[str] | None = None, limit: int = MAX_RESULTS):
     """Run both queries with one provider. Returns (provider_that_answered, merged results)."""
     merged: list[dict] = []
     seen: set[str] = set()
     answered = provider
-    for i, template in enumerate(QUERIES):
+    templates = queries or QUERIES
+    for i, template in enumerate(templates):
         remaining = deadline - time.monotonic()
         if remaining <= 0.5:
             break
         # Split the remaining time between the queries still to run.
-        timeout = max(1.0, min(5.0, remaining / (len(QUERIES) - i)))
+        timeout = max(1.0, min(5.0, remaining / (len(templates) - i)))
         kwargs: dict = {"max_results": 5, "timeout": timeout}
         if provider == "nimble" and not os.environ.get("NIMBLE_API_KEY"):
             pass  # no key: let WebRouter's own routing use Nimble's keyless tier
@@ -130,13 +135,15 @@ def search_with(router, provider: str, city: str, deadline: float):
             if not url or key in seen:
                 continue
             seen.add(key)
-            merged.append({"title": clean(item.title, 120) or url, "url": url, "snippet": clean(item.description or item.content)})
-    return answered, merged[:MAX_RESULTS]
+            text = f"{item.description or ''} {item.content or ''}"
+            md_images = re.findall(r"!\[[^\]]*\]\((https?://[^)\s]+\.(?:jpe?g|png|webp))", text, re.I)
+            merged.append({"title": clean(item.title, 120) or url, "url": url, "snippet": clean(item.description or item.content), "images": md_images[:3]})
+    return answered, merged[:limit]
 
 
-def run_search(city: str, force_fail: set[str], out: dict) -> None:
+def run_search(city: str, force_fail: set[str], out: dict, queries: list[str] | None = None, limit: int = MAX_RESULTS, budget: float = TOTAL_TIMEOUT_S) -> None:
     """Worker: walks the fallback chain and fills `out`. Runs in a thread so the caller can enforce 8 s."""
-    deadline = time.monotonic() + TOTAL_TIMEOUT_S - 0.5
+    deadline = time.monotonic() + budget - 0.5
     attempts: list[dict] = []
     try:
         with WebRouter() as router:  # type: ignore[misc]
@@ -148,7 +155,7 @@ def run_search(city: str, force_fail: set[str], out: dict) -> None:
                     out["attempts"] = attempts
                     continue
                 try:
-                    answered, results = search_with(router, provider, city, deadline)
+                    answered, results = search_with(router, provider, city, deadline, queries, limit)
                 except Exception as exc:
                     attempts.append({"provider": provider, "ok": False, "note": type(exc).__name__})
                     out["attempts"] = attempts
@@ -196,6 +203,76 @@ def fallback(city: str, details: list[dict]) -> dict:
     return cached
 
 
+# ---------- Exercise images ----------
+# WebRouter finds pages about the exercise; we then read each page's preview image (og:image).
+
+IMAGE_QUERIES = ["{city} hand therapy exercise", "{city} exercise how to photo"]
+UA = "Mozilla/5.0 (compatible; HandRehab/1.0; +local)"
+BAD_IMAGE = re.compile(r"(logo|sprite|favicon|icon|avatar|placeholder|blank|pixel|\.svg)", re.I)
+
+
+class MetaImages(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.found: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        a = {k.lower(): (v or "") for k, v in attrs}
+        if tag == "meta" and a.get("property", a.get("name", "")).lower() in ("og:image", "og:image:url", "twitter:image", "twitter:image:src"):
+            if a.get("content"):
+                self.found.append(a["content"])
+        elif tag == "link" and a.get("rel", "").lower() == "image_src" and a.get("href"):
+            self.found.append(a["href"])
+
+
+def page_image(url: str) -> str | None:
+    """The preview image of a page, or None. Short timeout, first 400 KB only."""
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "text/html"})
+        with urllib.request.urlopen(req, timeout=3) as resp:
+            if "html" not in (resp.headers.get("Content-Type") or ""):
+                return None
+            html = resp.read(400_000).decode("utf-8", errors="ignore")
+        parser = MetaImages()
+        parser.feed(html)
+        for candidate in parser.found:
+            full = urljoin(url, candidate.strip())
+            if urlparse(full).scheme in ("http", "https") and not BAD_IMAGE.search(urlparse(full).path):
+                return full
+    except Exception:
+        return None
+    return None
+
+
+def exercise_images(query: str, force_fail: set[str]) -> dict:
+    if WebRouter is None:
+        return {"images": [], "provider": "none", "attempts": [], "attempt_details": [], "error": "WebRouter not installed"}
+    out: dict = {}
+    worker = threading.Thread(target=run_search, args=(query, force_fail, out, IMAGE_QUERIES, 10, 5.0), daemon=True)
+    worker.start()
+    worker.join(5.0)
+    results = out.get("results") or []
+    details = out.get("attempts", [])
+    if not results:
+        return {"images": [], "provider": out.get("provider", "none"), "attempts": [a["provider"] for a in details], "attempt_details": details, "error": "search failed"}
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        found = list(pool.map(lambda r: (r, page_image(r["url"])), results))
+    images, seen = [], set()
+    for r, img in found:
+        # Images already named in the search result first, then the page's preview image.
+        for candidate in [*r.get("images", []), img]:
+            if candidate and candidate not in seen and not BAD_IMAGE.search(urlparse(candidate).path):
+                seen.add(candidate)
+                images.append({"image_url": candidate, "page_url": r["url"], "title": r["title"]})
+    return {
+        "query": query,
+        "images": images,
+        "provider": out["provider"],
+        "attempts": [a["provider"] for a in details],
+        "attempt_details": details,
+    }
+
+
 class Handler(BaseHTTPRequestHandler):
     def _send(self, status: int, body: dict) -> None:
         data = json.dumps(body).encode("utf-8")
@@ -209,6 +286,13 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         if url.path == "/health":
             return self._send(200, {"ok": True, "webrouter": WebRouter is not None, "chain": provider_chain()})
+        if url.path == "/exercise-images":
+            q = parse_qs(url.query)
+            term = re.sub(r"[^\w .,'-]+", " ", (q.get("q", [""])[0]))[:80].strip()
+            if not term:
+                return self._send(400, {"error": "q required"})
+            fail = {p.strip().lower() for p in (q.get("force_fail", [""])[0]).split(",") if p.strip()}
+            return self._send(200, exercise_images(term, fail))
         if url.path != "/clinics":
             return self._send(404, {"error": "not found"})
         query = parse_qs(url.query)

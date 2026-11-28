@@ -1,7 +1,9 @@
 import 'dotenv/config'
 import { GoogleGenAI, Type } from '@google/genai'
 import { spawn, type ChildProcess } from 'node:child_process'
+import { lookup } from 'node:dns/promises'
 import { existsSync } from 'node:fs'
+import { isIP } from 'node:net'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import express from 'express'
@@ -412,6 +414,76 @@ app.post('/api/clinics', async (req, res) => {
   } catch {
     // Service down, slow or not installed: serve the saved file.
     res.json(await readClinicCache(city))
+  }
+})
+
+// ---------- Exercise images: find online (WebRouter) and a safe proxy for cropping ----------
+
+app.post('/api/exercise-images', async (req, res) => {
+  const q = typeof req.body?.q === 'string' ? req.body.q.replace(/[^\p{L}\p{N} .,'-]/gu, ' ').trim().slice(0, 80) : ''
+  if (!q) return res.status(400).json({ error: 'q required' })
+  const forceFail = typeof req.body?.force_fail === 'string' ? req.body.force_fail.replace(/[^a-z0-9,-]/gi, '').slice(0, 80) : ''
+  try {
+    const r = await fetch(`${WR_URL}/exercise-images?q=${encodeURIComponent(q)}${forceFail ? `&force_fail=${encodeURIComponent(forceFail)}` : ''}`, {
+      signal: AbortSignal.timeout(13000),
+    })
+    if (!r.ok) throw new Error(`HTTP ${r.status}`)
+    res.json(await r.json())
+  } catch {
+    res.json({ images: [], provider: 'none', attempts: [], attempt_details: [], error: 'The image search is not available right now.' })
+  }
+})
+
+/** True for addresses that must never be fetched on the user's behalf (loopback, private, link-local). */
+function isPrivateAddress(ip: string): boolean {
+  if (isIP(ip) === 6) {
+    const v = ip.toLowerCase()
+    if (v === '::1' || v === '::' || v.startsWith('fe80') || v.startsWith('fc') || v.startsWith('fd')) return true
+    const mapped = v.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/)
+    return mapped ? isPrivateAddress(mapped[1]) : false
+  }
+  const [a, b] = ip.split('.').map(Number)
+  return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || a >= 224
+}
+
+async function assertPublicUrl(raw: string): Promise<URL> {
+  const url = new URL(raw)
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('bad protocol')
+  const addresses = isIP(url.hostname) ? [{ address: url.hostname }] : await lookup(url.hostname, { all: true })
+  if (!addresses.length || addresses.some((a) => isPrivateAddress(a.address))) throw new Error('blocked address')
+  return url
+}
+
+const MAX_IMAGE_BYTES = 6_000_000
+
+// Same-origin copy of a web image, so the browser can crop it on a canvas without CORS problems.
+app.get('/api/image-proxy', async (req, res) => {
+  try {
+    let url = await assertPublicUrl(String(req.query.url ?? ''))
+    let response: Response | null = null
+    for (let hop = 0; hop < 4; hop++) {
+      response = await fetch(url, {
+        redirect: 'manual',
+        signal: AbortSignal.timeout(9000),
+        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; HandRehab/1.0)', Accept: 'image/*' },
+      })
+      const next = response.headers.get('location')
+      if (response.status >= 300 && response.status < 400 && next) {
+        url = await assertPublicUrl(new URL(next, url).toString()) // re-check every redirect
+        continue
+      }
+      break
+    }
+    if (!response || !response.ok) return res.status(502).json({ error: 'image unavailable' })
+    const type = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
+    if (!/^image\/(jpeg|png|webp|gif)$/.test(type)) return res.status(415).json({ error: 'not a supported image' })
+    const buf = Buffer.from(await response.arrayBuffer())
+    if (buf.length > MAX_IMAGE_BYTES) return res.status(413).json({ error: 'image too large' })
+    res.setHeader('Content-Type', type)
+    res.setHeader('Cache-Control', 'private, max-age=3600')
+    res.send(buf)
+  } catch {
+    res.status(400).json({ error: 'could not fetch that image' })
   }
 })
 
