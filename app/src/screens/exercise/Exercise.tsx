@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Hand3DView, HandTrackingPreview } from '../../tracking'
-import { HoldTimer, PositionStabilizer, SequenceCounter, classifyHand, createCapturedReferenceHand, createReferenceHand, normalizeCapturedReferencePose, positionLabel } from '../../tracking'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { HandTrackingPreview } from '../../tracking'
+import { HandTubesClassic } from '../../tracking/HandTubesClassic'
+import { DemoHand } from '../../coach/DemoHand'
+import { HoldTimer, PositionStabilizer, SequenceCounter, classifyHand, normalizeCapturedReferencePose, positionLabel } from '../../tracking'
 import type { HandTrackingFrame, Handedness, PositionClassification, TrackedHand } from '../../tracking'
 import type { TendonPosition } from '../../shared/types'
 import type { ReferencePosePoint } from '../../tracking/referencePoses'
@@ -60,7 +62,6 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
   const [completedSequences, setCompletedSequences] = useState(0)
   const [paused, setPaused] = useState(false)
   const [handedness, setHandedness] = useState<Handedness>('Right')
-  const [replayToken, setReplayToken] = useState(0)
   const [capturedPoses, setCapturedPoses] = useState<CapturedPoses>(readCapturedPoses)
   const [holdDebug, setHoldDebug] = useState<HoldDebugState>({ detected: 'UNKNOWN', similarity: 0, trackingValid: false, eligible: false, blockedReason: 'Place one hand in view.', elapsedMs: 0 })
   const poseTestMode = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('poseTest')
@@ -77,14 +78,6 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
 
   const target = POSITIONS[targetIndex]
   capturedPosesRef.current = capturedPoses
-  const referenceHand = useMemo(() => {
-    const captured = capturedPoses[target]
-    return captured ? createCapturedReferenceHand(captured, handedness) : createReferenceHand(target, handedness)
-  }, [capturedPoses, target, handedness])
-  const replayFrom = useMemo(() => {
-    const captured = capturedPoses.STRAIGHT
-    return captured ? createCapturedReferenceHand(captured, handedness) : createReferenceHand('STRAIGHT', handedness)
-  }, [capturedPoses, handedness])
   // Follow the same eligibility gate used by the hold timer. The detected
   // label is informative and can disagree with a target-fit score; it must
   // not keep the physical LED latched on by itself.
@@ -262,8 +255,8 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
 
       <div className="grid items-stretch gap-4 xl:grid-cols-3">
         <HandTrackingPreview autoStart onFrame={handleFrame} jointColors={analysis?.jointColors} />
-        <Hand3DView hand={trackedHand} variant="live" jointColors={analysis?.jointColors} />
-        <Hand3DView hand={referenceHand} variant="reference" fitKey={`${target}-${capturedPoses[target] ? 'captured' : 'generated'}`} replayToken={replayToken} replayFrom={replayFrom} onReplay={() => setReplayToken((value) => value + 1)} />
+        <HandTubesClassic hand={trackedHand} />
+        <DemoHand position={target} />
       </div>
 
       <div className="grid gap-4 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-teal-900/5 lg:grid-cols-[0.7fr_1.25fr_1.6fr]" aria-live="polite">

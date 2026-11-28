@@ -57,7 +57,7 @@ function pinchPose(p: number) {
 
 const PinchHand = memo(function PinchHand({ pct }: { pct: number }) {
   const pose = pinchPose(clamp(pct / 100, 0, 1))
-  return <DemoHand custom={{ name: 'Your pinch', fingers: pose.fingers, thumb: pose.thumb, thumbTouch: pose.touch, tip: 'Pinch into the green zone' }} />
+  return <DemoHand fixed={{ cam: [-3.4, 1.5, 2.8] }} custom={{ name: 'Pinch like holding a coin', fingers: pose.fingers, thumb: pose.thumb, thumbTouch: pose.touch, tip: 'Press the sensor between the tips of your thumb and index finger. Watch the gauge, not the hand.' }} />
 })
 
 function Gauge({ pct }: { pct: number }) {
@@ -365,7 +365,7 @@ export function Pinch({ onComplete, onExit }: PinchProps) {
         )}
         <div className="mt-6 grid items-start gap-8 lg:grid-cols-2">
           <Gauge pct={view.pct} />
-          <PinchHand pct={view.pct} />
+          <PinchHand pct={100} />
         </div>
         <div className="mt-6 flex flex-wrap items-center gap-6">
           {low && (
@@ -408,7 +408,7 @@ export function Pinch({ onComplete, onExit }: PinchProps) {
       <div className="mt-6 grid items-center gap-8 lg:grid-cols-[auto_auto_1fr]">
         <Gauge pct={view.pct} />
         <HoldTimer holdMs={view.phase === 'pinch' ? view.holdMs : HOLD_MS} />
-        <PinchHand pct={view.pct} />
+        <PinchHand pct={100} />
       </div>
       <div className="mt-6 flex flex-wrap items-center gap-6">
         {squeezeButton}
