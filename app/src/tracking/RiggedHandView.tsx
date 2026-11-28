@@ -173,6 +173,14 @@ function updateRig(rig: RigState, group: THREE.Group, hand: TrackedHand, variant
       material.opacity = 1
     }
   })
+
+  // Skinning changes the visible bounds after the bones are posed. Recenter
+  // the actual skinned mesh, rather than the untouched rest-pose bounds, so
+  // curled reference poses cannot drift into a clipped corner.
+  group.updateMatrixWorld(true)
+  const posedBounds = new THREE.Box3().setFromObject(rig.scene)
+  const posedCenter = posedBounds.getCenter(new THREE.Vector3())
+  group.position.add(new THREE.Vector3(0, -0.04, 0).sub(posedCenter))
 }
 
 function RiggedHandModel({ hand, variant, replayToken = 0, replayFrom, restPose = false }: { hand: TrackedHand; variant: RiggedHandVariant; replayToken?: number; replayFrom?: TrackedHand | null; restPose?: boolean }) {
@@ -211,14 +219,14 @@ interface RiggedCanvasProps {
 function RiggedCanvas({ hand, variant, replayToken, replayFrom, restPose = false }: RiggedCanvasProps) {
   return (
     <Canvas dpr={[1, 2]}>
-      <PerspectiveCamera makeDefault position={[2.15, 0.7, 4.7]} fov={34} />
+      <PerspectiveCamera makeDefault position={[0.55, 0.24, 4.8]} fov={35} />
       <color attach="background" args={['#102f33']} />
       <hemisphereLight args={['#effdfa', '#17393c', 2.1]} />
       <directionalLight position={[2.5, 3.5, 4]} intensity={2.2} color="#fffaf0" />
       <directionalLight position={[-3, 1.5, -2]} intensity={1.1} color="#72d7c7" />
       <Grid position={[0, -1.02, 0]} args={[5, 5]} cellSize={0.25} cellThickness={0.4} cellColor="#2b5e60" sectionSize={1} sectionThickness={0.85} sectionColor="#4b8580" fadeDistance={4.5} fadeStrength={1.25} infiniteGrid />
       {hand && <RiggedHandModel hand={hand} variant={variant} replayToken={replayToken} replayFrom={replayFrom} restPose={restPose} />}
-      <OrbitControls enablePan={false} enableDamping dampingFactor={0.08} minDistance={2.8} maxDistance={6.5} target={[0, -0.08, 0]} />
+      <OrbitControls enablePan={false} enableDamping dampingFactor={0.08} minDistance={3.2} maxDistance={6.5} target={[0, -0.04, 0]} />
     </Canvas>
   )
 }

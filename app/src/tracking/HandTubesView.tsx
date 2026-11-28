@@ -249,7 +249,7 @@ export function HandTubesView({ hand, className = '', variant = 'live', ghostHan
       </header>
       <div className="relative aspect-video overflow-hidden rounded-2xl bg-[#102f33] ring-1 ring-teal-900/15">
         <Canvas key={resetKey} dpr={[1, 2]}>
-          <PerspectiveCamera makeDefault position={[2.15, 0.7, 4.7]} fov={34} />
+          <PerspectiveCamera makeDefault position={[0.55, 0.24, 4.8]} fov={35} />
           <color attach="background" args={['#102f33']} />
           <hemisphereLight args={['#effdfa', '#17393c', 2.1]} />
           <directionalLight position={[2.5, 3.5, 4]} intensity={2.2} color="#fffaf0" />
@@ -257,7 +257,7 @@ export function HandTubesView({ hand, className = '', variant = 'live', ghostHan
           <Grid position={[0, -1.02, 0]} args={[5, 5]} cellSize={0.25} cellThickness={0.4} cellColor="#2b5e60" sectionSize={1} sectionThickness={0.85} sectionColor="#4b8580" fadeDistance={4.5} fadeStrength={1.25} infiniteGrid />
           {hand && <HandTubesModel hand={hand} variant={variant} jointColors={jointColors} replayToken={replayToken} replayFrom={replayFrom} frameHand={frameHand} />}
           {!isReference && ghostHand && <HandTubesModel hand={ghostHand} variant="ghost" frameHand={frameHand ?? hand} />}
-          <OrbitControls enablePan={false} enableDamping dampingFactor={0.08} minDistance={2.8} maxDistance={6.5} target={[0, -0.08, 0]} />
+          <OrbitControls enablePan={false} enableDamping dampingFactor={0.08} minDistance={3.2} maxDistance={6.5} target={[0, -0.04, 0]} />
         </Canvas>
         {!hand && !isReference && <div className="pointer-events-none absolute inset-x-0 bottom-4 text-center text-sm text-teal-100/80">Tracking paused — place one hand in the webcam view.</div>}
       </div>
