@@ -98,7 +98,7 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
           <p className="mt-1 text-sm text-slate-600">{POSITION_INSTRUCTIONS[target]}</p>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
-          <div className="flex items-center gap-2 rounded-xl bg-teal-50 px-3 py-2 text-xs text-teal-900"><span>Form</span><strong>{analysis ? `${analysis.score}%` : '—'}</strong><span className="text-teal-700/50">·</span><span>Hold</span><strong>{holdLabel}</strong></div>
+          <div className="flex items-center gap-3 rounded-xl bg-teal-50 px-3 py-2 text-teal-900"><span><span className="block text-[10px] font-bold uppercase tracking-[0.12em] text-teal-700">Form score</span><strong className="text-lg leading-none">{analysis ? `${analysis.score}%` : '—'}</strong></span><span className="h-7 w-px bg-teal-700/15" /><span><span className="block text-[10px] font-bold uppercase tracking-[0.12em] text-teal-700">Hold</span><strong className="text-lg leading-none">{holdLabel}</strong></span></div>
           <label className="flex items-center gap-2 rounded-xl bg-white px-3 py-2 text-xs font-semibold text-teal-900 ring-1 ring-teal-700/20"><input type="checkbox" checked={ghostMode} onChange={(event) => setGhostMode(event.target.checked)} /> Ghost guide</label>
           <button type="button" className="rounded-xl bg-white px-3 py-2 text-sm font-semibold text-teal-900 ring-1 ring-teal-700/30 hover:bg-teal-50" onClick={togglePause}>
             {paused ? 'Resume' : 'Pause'}
@@ -107,7 +107,7 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
         </div>
       </div>
 
-      <div className="grid items-start gap-3 xl:grid-cols-3">
+      <div className="grid items-stretch gap-3 xl:grid-cols-3">
         <HandTrackingPreview autoStart onFrame={handleFrame} jointColors={analysis?.jointColors} />
         {renderer === 'tubes' ? (
           <HandTubesView hand={trackedHand} ghostHand={ghostMode ? referenceHand : null} jointColors={analysis?.jointColors} onUseFallback={() => setRenderer('landmarks')} />

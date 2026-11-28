@@ -17,7 +17,8 @@ const FLEXION: Record<TendonPosition, [number, number, number]> = {
   HOOK: [0, 78, 48],
   FULL_FIST: [58, 76, 48],
   TABLETOP: [72, 0, 0],
-  STRAIGHT_FIST: [44, 72, 46],
+  // The knuckle and middle joints flex; the end joints stay comparatively open.
+  STRAIGHT_FIST: [48, 72, 34],
 }
 
 function point(x: number, y: number, z = 0): ReferencePosePoint {
@@ -29,23 +30,27 @@ function makeCanonicalPose(position: TendonPosition): ReferencePosePoint[] {
   points[0] = point(0, 0, 0.02)
 
   FINGER_CHAINS.forEach((chain, fingerIndex) => {
+    // Fixed palm anchors plus fixed segment lengths make every pose a forward-
+    // kinematic variation of the same hand rather than unrelated coordinates.
     let current = point(FINGER_BASES[fingerIndex], -0.08, 0)
     points[chain[0]] = current
     let heading = 0
+    // Flex toward the palm center so curled poses stay anatomically compact.
+    const bendDirection = FINGER_BASES[fingerIndex] >= 0 ? -1 : 1
     FLEXION[position].forEach((flexion, segmentIndex) => {
-      heading += flexion
+      heading += flexion * bendDirection
       const radians = (heading * Math.PI) / 180
       current = point(
         current.x + Math.sin(radians) * SEGMENT_LENGTHS[segmentIndex],
         current.y - Math.cos(radians) * SEGMENT_LENGTHS[segmentIndex],
-        0.015 * segmentIndex,
+        0,
       )
       points[chain[segmentIndex + 1]] = current
     })
   })
 
-  const thumbStraight = [point(0.18, 0.03, 0.04), point(0.40, -0.02, 0.06), point(0.53, -0.22, 0.07), point(0.57, -0.43, 0.06)]
-  const thumbAcrossPalm = [point(0.18, 0.03, 0.04), point(0.38, -0.08, 0.06), point(0.18, -0.34, 0.10), point(-0.02, -0.39, 0.12)]
+  const thumbStraight = [point(0.18, 0.03, 0.04), point(0.40, -0.02, 0.04), point(0.53, -0.22, 0.04), point(0.57, -0.43, 0.04)]
+  const thumbAcrossPalm = [point(0.18, 0.03, 0.04), point(0.38, -0.08, 0.04), point(0.18, -0.34, 0.04), point(-0.02, -0.39, 0.04)]
   ;[1, 2, 3, 4].forEach((index, offset) => { points[index] = (position === 'FULL_FIST' || position === 'STRAIGHT_FIST' ? thumbAcrossPalm : thumbStraight)[offset] })
   return points
 }

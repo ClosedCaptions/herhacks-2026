@@ -2,7 +2,7 @@ import { Canvas, useFrame } from '@react-three/fiber'
 import { Grid, OrbitControls, PerspectiveCamera } from '@react-three/drei'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
-import { HAND_CONNECTIONS, distance3D } from './geometry'
+import { HAND_CONNECTIONS } from './geometry'
 import type { HandPoint } from './geometry'
 import type { TrackedHand } from './types'
 
@@ -15,12 +15,14 @@ export interface HandTubesViewProps {
   jointColors?: Partial<Record<number, string>>
   replayToken?: number
   replayFrom?: TrackedHand | null
+  frameHand?: TrackedHand | null
   onReplay?: () => void
 }
 
-const DEFAULT_SCALE = 8
+const DEFAULT_SCALE = 4
 const LANDMARK_SMOOTHING = 0.28
-const SCALE_SMOOTHING = 0.1
+const FRAME_SMOOTHING = 0.12
+const TARGET_HAND_HEIGHT = 1.68
 const JOINT_INDICES = [5, 9, 13, 17]
 const PALM_CONNECTIONS = new Set(['0-5', '0-9', '0-13', '0-17', '5-9', '9-13', '13-17'])
 
@@ -28,8 +30,34 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
 }
 
-function toScenePoint(point: HandPoint, scale: number): THREE.Vector3 {
-  return new THREE.Vector3(-point.x * scale, -point.y * scale, -point.z * scale)
+interface SceneFrame {
+  scale: number
+  center: THREE.Vector3
+}
+
+function rawScenePoint(point: HandPoint): THREE.Vector3 {
+  // MediaPipe world landmarks are metric, camera-facing, x-right/y-down/z-depth.
+  // Both live and synthetic landmarks use this same camera-facing convention.
+  return new THREE.Vector3(-point.x, -point.y, -point.z)
+}
+
+function toScenePoint(point: HandPoint, frame: SceneFrame): THREE.Vector3 {
+  return rawScenePoint(point).sub(frame.center).multiplyScalar(frame.scale)
+}
+
+function getSceneFrame(landmarks: HandPoint[]): SceneFrame {
+  const points = landmarks.slice(0, 21).filter((point): point is HandPoint => (
+    Number.isFinite(point?.x) && Number.isFinite(point?.y) && Number.isFinite(point?.z ?? 0)
+  )).map(rawScenePoint)
+  if (!points.length) return { scale: DEFAULT_SCALE, center: new THREE.Vector3() }
+
+  const min = points.reduce((value, point) => value.min(point), points[0].clone())
+  const max = points.reduce((value, point) => value.max(point), points[0].clone())
+  const height = Math.max(max.y - min.y, max.x - min.x, max.z - min.z, 0.05)
+  return {
+    scale: clamp(TARGET_HAND_HEIGHT / height, 1, 30),
+    center: min.add(max).multiplyScalar(0.5),
+  }
 }
 
 function segmentRadii(start: number, end: number): [number, number] {
@@ -85,13 +113,16 @@ interface HandTubesModelProps {
   jointColors?: Partial<Record<number, string>>
   replayToken?: number
   replayFrom?: TrackedHand | null
+  frameHand?: TrackedHand | null
 }
 
-function HandTubesModel({ hand, variant, jointColors, replayToken = 0, replayFrom }: HandTubesModelProps) {
+function HandTubesModel({ hand, variant, jointColors, replayToken = 0, replayFrom, frameHand }: HandTubesModelProps) {
   const segments = useRef<(THREE.Mesh | null)[]>([])
   const joints = useRef<(THREE.Mesh | null)[]>([])
   const smoothed = useRef<THREE.Vector3[]>([])
   const scale = useRef(DEFAULT_SCALE)
+  const center = useRef(new THREE.Vector3())
+  const hasFrame = useRef(false)
   const targets = useMemo(() => Array.from({ length: 21 }, () => new THREE.Vector3()), [])
   const palmGeometry = useMemo(() => createPalmGeometry(), [])
   const replay = useRef<{ from: THREE.Vector3[]; startedAt: number } | null>(null)
@@ -101,24 +132,32 @@ function HandTubesModel({ hand, variant, jointColors, replayToken = 0, replayFro
   useEffect(() => {
     if (!replayToken || !replayFrom) return
     const source = replayFrom.worldLandmarks.length === 21 ? replayFrom.worldLandmarks : replayFrom.landmarks
-    const palmLength = source.length === 21 ? distance3D(source[0], source[9]) : 0
-    const replayScale = palmLength > 0.01 ? clamp(0.82 / palmLength, 6, 12) : DEFAULT_SCALE
-    replay.current = { from: source.map((point) => toScenePoint(point, replayScale)), startedAt: performance.now() }
+    const frameSource = frameHand?.worldLandmarks.length === 21 ? frameHand.worldLandmarks : frameHand?.landmarks ?? (hand.worldLandmarks.length === 21 ? hand.worldLandmarks : hand.landmarks)
+    const frame = getSceneFrame(frameSource)
+    replay.current = { from: source.map((point) => toScenePoint(point, frame)), startedAt: performance.now() }
     smoothed.current = []
   }, [replayToken, replayFrom])
 
   useFrame(() => {
     const landmarks = hand.worldLandmarks.length === 21 ? hand.worldLandmarks : hand.landmarks
-    const palmLength = landmarks.length === 21 ? distance3D(landmarks[0], landmarks[9]) : 0
-    const targetScale = palmLength > 0.01 ? clamp(0.82 / palmLength, 6, 12) : DEFAULT_SCALE
-    scale.current += (targetScale - scale.current) * SCALE_SMOOTHING
+    const frameLandmarks = frameHand?.worldLandmarks.length === 21 ? frameHand.worldLandmarks : frameHand?.landmarks ?? landmarks
+    const targetFrame = getSceneFrame(frameLandmarks)
+    if (!hasFrame.current) {
+      scale.current = targetFrame.scale
+      center.current.copy(targetFrame.center)
+      hasFrame.current = true
+    } else {
+      scale.current += (targetFrame.scale - scale.current) * FRAME_SMOOTHING
+      center.current.lerp(targetFrame.center, FRAME_SMOOTHING)
+    }
+    const frame = { scale: scale.current, center: center.current }
 
     const now = performance.now()
     const replayProgress = replay.current ? clamp((now - replay.current.startedAt) / 900, 0, 1) : 1
     for (let index = 0; index < 21; index += 1) {
       const source = landmarks[index]
       if (!source) continue
-      const target = targets[index].copy(toScenePoint(source, scale.current))
+      const target = targets[index].copy(toScenePoint(source, frame))
       const desired = replay.current && replay.current.from[index]
         ? replay.current.from[index].clone().lerp(target, replayProgress)
         : target
@@ -158,8 +197,8 @@ function HandTubesModel({ hand, variant, jointColors, replayToken = 0, replayFro
           color={variant === 'live' ? '#197f79' : variant === 'reference' ? '#78bcb1' : '#4dbeb2'}
           roughness={0.8}
           metalness={0.02}
-          transparent={variant !== 'live'}
-          opacity={variant === 'reference' ? 0.56 : variant === 'ghost' ? 0.18 : 1}
+          transparent={variant === 'ghost'}
+          opacity={variant === 'ghost' ? 0.18 : 1}
           side={THREE.DoubleSide}
         />
       </mesh>
@@ -172,8 +211,8 @@ function HandTubesModel({ hand, variant, jointColors, replayToken = 0, replayFro
               color={variant === 'live' ? '#258e86' : variant === 'reference' ? '#a8d7cf' : '#74d9cf'}
               roughness={0.78}
               metalness={0.02}
-              transparent={variant !== 'live'}
-              opacity={variant === 'reference' ? 0.62 : variant === 'ghost' ? 0.2 : 1}
+              transparent={variant === 'ghost'}
+              opacity={variant === 'ghost' ? 0.2 : 1}
             />
           </mesh>
         )
@@ -185,8 +224,8 @@ function HandTubesModel({ hand, variant, jointColors, replayToken = 0, replayFro
             color={jointColors?.[index] ?? (variant === 'live' ? '#287f7a' : variant === 'reference' ? '#eff8ee' : '#9bf0e4')}
             roughness={0.7}
             metalness={0.02}
-            transparent={variant !== 'live'}
-            opacity={variant === 'reference' ? 0.78 : variant === 'ghost' ? 0.28 : 1}
+            transparent={variant === 'ghost'}
+            opacity={variant === 'ghost' ? 0.28 : 1}
           />
         </mesh>
       ))}
@@ -194,15 +233,15 @@ function HandTubesModel({ hand, variant, jointColors, replayToken = 0, replayFro
   )
 }
 
-export function HandTubesView({ hand, className = '', onUseFallback, variant = 'live', ghostHand, jointColors, replayToken = 0, replayFrom, onReplay }: HandTubesViewProps) {
+export function HandTubesView({ hand, className = '', onUseFallback, variant = 'live', ghostHand, jointColors, replayToken = 0, replayFrom, frameHand, onReplay }: HandTubesViewProps) {
   const [resetKey, setResetKey] = useState(0)
   const isReference = variant === 'reference'
   return (
-    <section className={`rounded-3xl bg-white p-4 shadow-sm ring-1 ring-teal-900/5 sm:p-5 ${className}`} aria-label={isReference ? 'Reference 3D hand visualization' : 'Continuous 3D hand visualization'}>
+    <section className={`flex h-full flex-col rounded-3xl bg-white p-4 shadow-sm ring-1 ring-teal-900/5 sm:p-5 ${className}`} aria-label={isReference ? 'Reference 3D hand visualization' : 'Continuous 3D hand visualization'}>
       <header className="flex items-center justify-between gap-3 px-1 pb-3">
         <div><p className="text-xs font-bold uppercase tracking-[0.18em] text-teal-700">{isReference ? 'Target demonstration' : 'Motion map'}</p><p className="mt-1 text-base font-semibold text-teal-950">{isReference ? 'Reference hand' : 'Digital hand'}</p></div>
         <div className="flex items-center gap-2">
-          {onUseFallback && <button type="button" className="rounded-lg px-3 py-2 text-xs font-semibold text-teal-800 ring-1 ring-teal-700/25 hover:bg-teal-50" onClick={onUseFallback}>Landmark fallback</button>}
+          {onUseFallback && <button type="button" className="rounded-lg px-3 py-2 text-xs font-semibold text-teal-800 ring-1 ring-teal-700/25 hover:bg-teal-50" onClick={onUseFallback}>Use simple view</button>}
           {onReplay && <button type="button" className="rounded-lg px-3 py-2 text-xs font-semibold text-teal-800 ring-1 ring-teal-700/25 hover:bg-teal-50" onClick={onReplay}>Replay</button>}
           <button type="button" className="rounded-lg px-3 py-2 text-sm font-semibold text-teal-800 ring-1 ring-teal-700/25 hover:bg-teal-50" onClick={() => setResetKey((value) => value + 1)}>Reset view</button>
         </div>
@@ -215,8 +254,8 @@ export function HandTubesView({ hand, className = '', onUseFallback, variant = '
           <directionalLight position={[2.5, 3.5, 4]} intensity={2.2} color="#fffaf0" />
           <directionalLight position={[-3, 1.5, -2]} intensity={1.1} color="#72d7c7" />
           <Grid position={[0, -1.08, 0]} args={[5, 5]} cellSize={0.25} cellThickness={0.4} cellColor="#2b5e60" sectionSize={1} sectionThickness={0.85} sectionColor="#4b8580" fadeDistance={4.5} fadeStrength={1.25} infiniteGrid />
-          {hand && <HandTubesModel hand={hand} variant={variant} jointColors={jointColors} replayToken={replayToken} replayFrom={replayFrom} />}
-          {!isReference && ghostHand && <HandTubesModel hand={ghostHand} variant="ghost" />}
+          {hand && <HandTubesModel hand={hand} variant={variant} jointColors={jointColors} replayToken={replayToken} replayFrom={replayFrom} frameHand={frameHand} />}
+          {!isReference && ghostHand && <HandTubesModel hand={ghostHand} variant="ghost" frameHand={frameHand ?? hand} />}
           <OrbitControls enablePan={false} enableDamping dampingFactor={0.08} minDistance={2.6} maxDistance={6.5} target={[0, 0.04, 0]} />
         </Canvas>
         {!hand && !isReference && <div className="pointer-events-none absolute inset-x-0 bottom-4 text-center text-sm text-teal-100/80">Tracking paused — place one hand in the webcam view.</div>}

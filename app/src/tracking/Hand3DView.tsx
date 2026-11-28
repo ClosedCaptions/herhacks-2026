@@ -114,20 +114,11 @@ function HandModel({ hand }: { hand: TrackedHand }) {
   )
 }
 
-function EmptyHandState() {
-  return (
-    <mesh position={[0, 0, 0]}>
-      <sphereGeometry args={[0.1, 20, 20]} />
-      <meshStandardMaterial color="#52706d" transparent opacity={0.4} />
-    </mesh>
-  )
-}
-
 export function Hand3DView({ hand, className = '' }: Hand3DViewProps) {
   const [resetKey, setResetKey] = useState(0)
 
   return (
-    <section className={`rounded-3xl bg-white p-4 shadow-sm ring-1 ring-teal-900/5 sm:p-5 ${className}`} aria-label="3D hand visualization">
+    <section className={`flex h-full flex-col rounded-3xl bg-white p-4 shadow-sm ring-1 ring-teal-900/5 sm:p-5 ${className}`} aria-label="3D hand visualization">
       <header className="flex items-center justify-between gap-3 px-1 pb-3">
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.18em] text-teal-700">Motion map</p>
@@ -161,7 +152,7 @@ export function Hand3DView({ hand, className = '' }: Hand3DViewProps) {
             fadeStrength={1.25}
             infiniteGrid
           />
-          {hand ? <HandModel hand={hand} /> : <EmptyHandState />}
+          {hand && <HandModel hand={hand} />}
           <OrbitControls
             enablePan={false}
             enableDamping

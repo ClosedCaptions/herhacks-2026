@@ -1,4 +1,6 @@
 import { calculateFingerAngles } from './angleAnalysis'
+import { classifyHand } from './recognition'
+import { distance3D } from './geometry'
 import type { HandPoint } from './geometry'
 import { createReferenceHand, getReferencePose, REFERENCE_POSITIONS } from './referencePoses'
 import type { TendonPosition } from '../shared/types'
@@ -9,15 +11,29 @@ const ok = (value: unknown, message: string): void => { if (!value) throw new Er
 const poses = REFERENCE_POSITIONS.map((position) => [position, getReferencePose(position, 'Right')] as const)
 equal(poses.length, 5, 'all five target positions need a reference pose')
 const serialized = new Set<string>()
+const chains = [[5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16], [17, 18, 19, 20]]
+const expectedLengths = [0.31, 0.27, 0.22]
 
 for (const [position, pose] of poses) {
   equal(pose.length, 21, `${position} should contain all 21 landmarks`)
   ok(pose.every((landmark) => Object.values(landmark).every(Number.isFinite)), `${position} contains invalid landmark coordinates`)
   ok(calculateFingerAngles(pose as unknown as HandPoint[]).valid, `${position} should provide valid finger-joint geometry`)
   serialized.add(JSON.stringify(pose))
-  equal(createReferenceHand(position, 'Right').handedness, 'Right')
+  chains.forEach((chain) => chain.slice(0, -1).forEach((index, segment) => {
+    const actualLength = distance3D(pose[index] as unknown as HandPoint, pose[chain[segment + 1]] as unknown as HandPoint)
+    ok(Math.abs(actualLength - expectedLengths[segment]) < 0.000001, `${position} should preserve fixed forward-kinematic bone lengths`)
+  }))
+  const referenceHand = createReferenceHand(position, 'Right')
+  equal(referenceHand.handedness, 'Right')
+  const classification = classifyHand(referenceHand, position)
+  equal(classification.position, position, `${position} reference should satisfy its provisional classifier target`)
+  ok(classification.score >= 58, `${position} reference should clear its provisional target score`)
 }
 equal(serialized.size, 5, 'reference poses should be geometrically distinct')
+const straightFistAngles = calculateFingerAngles(getReferencePose('STRAIGHT_FIST', 'Right') as unknown as HandPoint[]).fingers.index
+ok((straightFistAngles.mcp ?? 0) > 20, 'straight fist should flex the MCP')
+ok((straightFistAngles.pip ?? 0) > 50, 'straight fist should flex the PIP')
+ok((straightFistAngles.dip ?? 180) < (straightFistAngles.pip ?? 0), 'straight fist should keep the DIP relatively extended')
 
 for (const position of REFERENCE_POSITIONS as TendonPosition[]) {
   const right = getReferencePose(position, 'Right')

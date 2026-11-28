@@ -30,7 +30,7 @@ export function HandTrackingPreview({ className = '', autoStart = false, jointCo
   }, [])
 
   return (
-    <section className={`rounded-3xl bg-white p-4 shadow-sm ring-1 ring-teal-900/5 sm:p-5 ${className}`}>
+    <section className={`flex h-full flex-col rounded-3xl bg-white p-4 shadow-sm ring-1 ring-teal-900/5 sm:p-5 ${className}`}>
       <header className="flex items-center justify-between gap-3 pb-3">
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.18em] text-teal-700">Camera view</p>
