@@ -43,18 +43,20 @@ function pinchPose(p: number) {
   const a = (mcp: number, pip: number, dip: number) => ({ mcp: Math.round(mcp), pip: Math.round(pip), dip: Math.round(dip) })
   return {
     fingers: {
-      index: a(lerp(6, 35, p), lerp(8, 45, p), lerp(4, 25, p)),
+      index: a(lerp(6, 55, p), lerp(8, 65, p), lerp(4, 35, p)),
       middle: a(lerp(18, 24, p), lerp(22, 28, p), lerp(12, 15, p)),
       ring: a(lerp(22, 28, p), lerp(26, 32, p), lerp(14, 17, p)),
       little: a(lerp(26, 32, p), lerp(30, 36, p), lerp(16, 19, p)),
     },
-    thumb: { reach: Math.round(lerp(1.0, 0.5, p) * 100) / 100, ip: Math.round(lerp(0, 22, p)) },
+    // Open thumb at rest. DemoHand moves it onto the index fingertip as touch goes from 0 to 1.
+    thumb: { reach: 0.65, ip: 0 },
+    touch: Math.round(p * 100) / 100,
   }
 }
 
 const PinchHand = memo(function PinchHand({ pct }: { pct: number }) {
   const pose = pinchPose(clamp(pct / 100, 0, 1))
-  return <DemoHand custom={{ name: 'Your pinch', fingers: pose.fingers, thumb: pose.thumb, tip: 'Pinch into the green zone' }} />
+  return <DemoHand custom={{ name: 'Your pinch', fingers: pose.fingers, thumb: pose.thumb, thumbTouch: pose.touch, tip: 'Pinch into the green zone' }} />
 })
 
 function Gauge({ pct }: { pct: number }) {

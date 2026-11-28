@@ -97,6 +97,19 @@ function posedThumb(pose: ThumbPoseT): Vec[] {
   return [pts[0], pts[1], pts[2], tip]
 }
 
+/**
+ * Thumb that reaches for the index fingertip. At touch 0 it is the normal pose; at 1 its tip sits on the
+ * index fingertip, with the middle joints arcing out so it looks like a pinch, not a stretched bone.
+ */
+function thumbToward(open: Vec[], target: Vec, touch: number): Vec[] {
+  const t = Math.max(0, Math.min(1, touch))
+  const c = open[0]
+  const d: Vec = [target[0] - c[0], target[1] - c[1], target[2] - c[2]]
+  const at = (f: number, bulge: Vec): Vec => [c[0] + d[0] * f + bulge[0], c[1] + d[1] * f + bulge[1], c[2] + d[2] * f + bulge[2]]
+  const goal: Vec[] = [c, at(0.36, [-0.1, 0, 0.04]), at(0.7, [-0.06, 0, 0.06]), target]
+  return open.map((p, i) => lerpVec(p, goal[i], t))
+}
+
 const SKIN = '#e9b99c'
 const JOINT = '#d9a083'
 
@@ -173,7 +186,7 @@ export interface DemoHandProps {
   /** One of the five built-in positions. */
   position?: TendonPosition
   /** Or a custom pose: bend angles in degrees plus a title and tip. */
-  custom?: { name: string; fingers: Record<'index' | 'middle' | 'ring' | 'little', Angles>; thumb?: ThumbPoseT; tip: string }
+  custom?: { name: string; fingers: Record<'index' | 'middle' | 'ring' | 'little', Angles>; thumb?: ThumbPoseT; tip: string; /** 0-1: how far the thumb has moved to touch the index fingertip. */ thumbTouch?: number }
   className?: string
 }
 
@@ -197,7 +210,16 @@ export function DemoHand({ position, custom, className = '' }: DemoHandProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [thresholds, position, JSON.stringify(custom?.fingers)])
 
-  const thumb = useMemo(() => posedThumb(custom?.thumb ?? DEFAULT_THUMB), [custom?.thumb?.reach, custom?.thumb?.ip])
+  const touch = custom?.thumbTouch
+  const indexTip = fingers[0][3]
+  const thumb = useMemo(
+    () => {
+      const open = posedThumb(custom?.thumb ?? DEFAULT_THUMB)
+      return touch !== undefined ? thumbToward(open, indexTip, touch) : open
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [custom?.thumb?.reach, custom?.thumb?.ip, touch, indexTip[0], indexTip[1], indexTip[2]],
+  )
 
   const title = custom ? custom.name : NAMES[position ?? 'STRAIGHT']
   const tip = custom ? custom.tip : TIPS[position ?? 'STRAIGHT']
