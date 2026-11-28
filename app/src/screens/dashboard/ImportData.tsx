@@ -77,56 +77,42 @@ export function ImportData({ sessions, onImported }: ImportDataProps) {
 
   return (
     <section className="space-y-8 rounded-3xl bg-white p-6 shadow-sm ring-1 ring-teal-900/5 sm:p-8">
-      <div>
-        <h3 className="text-2xl font-semibold text-teal-950">Your spreadsheet</h3>
-        <p className="mt-1 text-lg text-slate-700">
-          The app reads a CSV file stored on this computer. Nothing is uploaded. Save your sheet as <code>{SHEET_PATH}</code>{' '}
-          and reload.
-        </p>
-        <p className="mt-2 text-base text-slate-700">
-          Columns: <code>date</code>, <code>exercise</code> ({POSITIONS.join(', ')}), <code>form_score</code> (0–100). Optional:{' '}
-          <code>reps</code>, <code>tingling</code>, <code>numbness</code>, <code>pain</code> (0–10), <code>woke_at_night</code>{' '}
-          (yes/no), <code>grip_kg</code>. Dates as YYYY-MM-DD or MM/DD/YYYY. See <code>app/server/data/sessions.example.csv</code>.
-        </p>
-
-        <div aria-live="polite" className="mt-4 space-y-3 text-lg">
-          {status.kind === 'loading' && <p className="text-slate-700">Reading your file…</p>}
-          {status.kind === 'missing' && (
-            <p className="rounded-2xl bg-orange-50 p-4 text-orange-950">
-              No file found yet. Copy <code>sessions.example.csv</code> to <code>sessions.csv</code> in <code>app/server/data/</code>,
-              put your data in it, then press Reload.
-            </p>
-          )}
-          {status.kind === 'error' && <p className="rounded-2xl bg-orange-50 p-4 text-orange-950">{status.message}</p>}
+      <details className="group" open={status.kind === 'error' || (status.kind === 'loaded' && status.result.errors.length > 0)}>
+        <summary className="cursor-pointer text-xl font-semibold text-teal-950">
+          Import past results from a spreadsheet (optional)
           {status.kind === 'loaded' && (
-            <div className="rounded-2xl bg-teal-50 p-4 text-teal-950">
-              <p className="font-semibold">
-                ✓ Loaded {status.result.sessions.length} session{status.result.sessions.length === 1 ? '' : 's'} from{' '}
-                {status.result.rowCount} row{status.result.rowCount === 1 ? '' : 's'}
-                {status.result.errors.length > 0 &&
-                  `, ${status.result.errors.length} problem${status.result.errors.length === 1 ? '' : 's'} skipped`}
-                .
-              </p>
-              {status.result.errors.length > 0 && (
-                <ul className="mt-2 list-disc pl-6 text-base text-orange-950">
-                  {status.result.errors.slice(0, 8).map((e) => (
-                    <li key={e}>{e}</li>
-                  ))}
-                  {status.result.errors.length > 8 && <li>…and {status.result.errors.length - 8} more.</li>}
-                </ul>
-              )}
-            </div>
+            <span className="ml-3 text-lg font-medium text-teal-800">
+              ✓ {status.result.sessions.length} session{status.result.sessions.length === 1 ? '' : 's'} loaded
+            </span>
+          )}
+        </summary>
+        <p className="mt-3 text-lg text-slate-700">
+          Put a CSV of your past sessions at <code>{SHEET_PATH}</code>. It is read from this computer only, and nothing is
+          uploaded. Columns: <code>date</code>, <code>exercise</code> ({POSITIONS.join(', ')}), <code>form_score</code> (0–100);
+          optional <code>reps</code>, <code>tingling</code>, <code>numbness</code>, <code>pain</code>, <code>woke_at_night</code>,{' '}
+          <code>grip_kg</code>. Example: <code>app/server/data/sessions.example.csv</code>.
+        </p>
+        <div aria-live="polite" className="mt-3 space-y-3 text-lg">
+          {status.kind === 'loading' && <p className="text-slate-700">Reading your file…</p>}
+          {status.kind === 'missing' && <p className="text-slate-700">No sessions.csv found, so there is nothing to import.</p>}
+          {status.kind === 'error' && <p className="rounded-2xl bg-orange-50 p-4 text-orange-950">{status.message}</p>}
+          {status.kind === 'loaded' && status.result.errors.length > 0 && (
+            <ul className="list-disc pl-6 text-base text-orange-950">
+              {status.result.errors.slice(0, 8).map((e) => (
+                <li key={e}>{e}</li>
+              ))}
+              {status.result.errors.length > 8 && <li>…and {status.result.errors.length - 8} more.</li>}
+            </ul>
           )}
         </div>
-
         <button
           type="button"
-          className={`${bigBtn} mt-4 bg-white text-teal-900 ring-2 ring-teal-700/40 hover:bg-teal-50`}
+          className={`${bigBtn} mt-3 bg-white text-teal-900 ring-2 ring-teal-700/40 hover:bg-teal-50`}
           onClick={() => void loadSheet()}
         >
           Reload from file
         </button>
-      </div>
+      </details>
 
       {sessions.length > 0 && (
         <div>
