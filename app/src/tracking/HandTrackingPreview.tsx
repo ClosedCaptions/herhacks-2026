@@ -11,6 +11,7 @@ export interface HandTrackingPreviewProps extends Omit<UseHandTrackingOptions, '
 export function HandTrackingPreview({ className = '', autoStart = false, jointColors, ...options }: HandTrackingPreviewProps) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const overlayRef = useRef<SVGSVGElement>(null)
+  const containerRef = useRef<HTMLDivElement>(null)
   const [aspectRatio, setAspectRatio] = useState(16 / 9)
   const tracking = useHandTracking({ ...options, videoRef })
 
@@ -19,7 +20,7 @@ export function HandTrackingPreview({ className = '', autoStart = false, jointCo
   }, [autoStart, tracking.start])
 
   useEffect(() => {
-    const element = overlayRef.current?.parentElement
+    const element = containerRef.current
     if (!element) return
     const updateRatio = () => setAspectRatio(element.clientWidth / Math.max(1, element.clientHeight))
     updateRatio()
@@ -40,7 +41,7 @@ export function HandTrackingPreview({ className = '', autoStart = false, jointCo
           {tracking.status === 'running' ? 'Live' : tracking.status === 'loading' ? 'Starting' : tracking.status === 'error' ? 'Needs attention' : 'Ready'}
         </div>
       </header>
-      <div className="relative aspect-video overflow-hidden rounded-2xl bg-slate-950 shadow-sm">
+      <div ref={containerRef} className="relative aspect-video overflow-hidden rounded-2xl bg-slate-950 shadow-sm">
         <video
           ref={videoRef}
           className="h-full w-full scale-x-[-1] object-cover"
