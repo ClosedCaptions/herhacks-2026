@@ -4,6 +4,9 @@ export * from './geometry'
 export * from './useHandTracking'
 export * from './HandTrackingPreview'
 export * from './Hand3DView'
+// Kept for teammate-owned custom exercise screens; the standard exercise uses
+// the current procedural Hand3DView exclusively.
+export * from './HandTubesView'
 export * from './exerciseTypes'
 export * from './angleAnalysis'
 export * from './recognition'

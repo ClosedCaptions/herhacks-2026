@@ -338,3 +338,106 @@ export function templateWeekly(sessions: Session[]): WeeklySummary {
 
   return { headline, trends, focus_next_week, source: 'template' }
 }
+
+// ---------- Exercise evaluation (pick an exercise, get an evaluation) ----------
+
+export interface Evaluation {
+  headline: string
+  details: string[]
+  next_step: string
+  source: 'gemini' | 'template'
+}
+
+export type ExerciseChoice = TendonPosition | 'ALL'
+
+interface Point {
+  date: string
+  form: number
+  reps: number
+}
+
+function pointsFor(sessions: Session[], choice: ExerciseChoice): Point[] {
+  return [...sessions].sort(byDate).flatMap((s) => {
+    if (choice === 'ALL') return s.positions.length ? [{ date: s.completedAt.slice(0, 10), form: s.formScore, reps: s.repetitions }] : []
+    const p = s.positions.find((x) => x.position === choice)
+    return p ? [{ date: s.completedAt.slice(0, 10), form: p.formScore, reps: p.repetitions }] : []
+  })
+}
+
+function level(form: number): string {
+  if (form >= 80) return 'strong'
+  if (form >= 60) return 'developing'
+  return 'needs more practice'
+}
+
+export function templateEvaluation(sessions: Session[], choice: ExerciseChoice): Evaluation {
+  const name = choice === 'ALL' ? 'All exercises' : positionLabel(choice)
+  const pts = pointsFor(sessions, choice)
+  if (!pts.length) {
+    return {
+      headline: `${name}: no data yet`,
+      details: ['There are no results for this exercise yet.'],
+      next_step: 'Import a spreadsheet or complete a session to get an evaluation.',
+      source: 'template',
+    }
+  }
+  const first = pts[0]
+  const last = pts[pts.length - 1]
+  const best = Math.max(...pts.map((p) => p.form))
+  const edge = Math.min(3, Math.floor(pts.length / 2)) || 1
+  const early = avg(pts.slice(0, edge).map((p) => p.form))
+  const late = avg(pts.slice(-edge).map((p) => p.form))
+  const change = late - early
+
+  const details = [
+    `${pts.length} session${pts.length === 1 ? '' : 's'}, ${first.date} to ${last.date}.`,
+    `Form score: ${r(first.form)} → ${r(last.form)} (best ${r(best)}, average ${r(avg(pts.map((p) => p.form)))}).`,
+    `Average reps per session: ${avg(pts.map((p) => p.reps)).toFixed(1)}.`,
+  ]
+  if (pts.length >= 2) {
+    details.push(
+      change >= 3
+        ? `Trend: improving, about +${r(change)} points.`
+        : change <= -3
+          ? `Trend: slipping, about ${r(change)} points.`
+          : 'Trend: holding steady.',
+    )
+  }
+
+  if (choice === 'ALL') {
+    const per = POSITION_LIST.map((p) => ({ p, pts: pointsFor(sessions, p) })).filter((x) => x.pts.length)
+    if (per.length > 1) {
+      const scored = per.map((x) => ({ p: x.p, f: x.pts[x.pts.length - 1].form })).sort((a, b) => b.f - a.f)
+      details.push(`Strongest: ${positionLabel(scored[0].p)} (${r(scored[0].f)}). Weakest: ${positionLabel(scored[scored.length - 1].p)} (${r(scored[scored.length - 1].f)}).`)
+    }
+  }
+
+  const next_step =
+    last.form >= 80
+      ? 'Your form is strong. Keep the slow, steady rhythm and add a rep only if it feels comfortable.'
+      : last.form >= 60
+        ? 'Your form is developing. Slow down and let each movement finish fully before holding.'
+        : 'This one needs more practice. Go slowly, keep it comfortable, and stop if anything hurts.'
+
+  return { headline: `${name}: ${level(last.form)}`, details, next_step, source: 'template' }
+}
+
+const POSITION_LIST: TendonPosition[] = ['STRAIGHT', 'HOOK', 'FULL_FIST', 'TABLETOP', 'STRAIGHT_FIST']
+
+export async function evaluateExercise(sessions: Session[], choice: ExerciseChoice): Promise<Evaluation> {
+  const fallback = templateEvaluation(sessions, choice)
+  const points = pointsFor(sessions, choice)
+  if (!points.length || isDemoMode()) return fallback
+  try {
+    const data: any = await postJson('/api/evaluate', {
+      exercise: choice === 'ALL' ? 'all five exercises combined' : positionLabel(choice),
+      points,
+    })
+    if (data && isStr(data.headline) && isStr(data.next_step) && Array.isArray(data.details) && data.details.every(isStr)) {
+      return { headline: data.headline, details: data.details, next_step: data.next_step, source: 'gemini' }
+    }
+  } catch {
+    // fall through to template
+  }
+  return fallback
+}

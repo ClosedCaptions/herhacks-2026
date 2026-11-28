@@ -4,6 +4,7 @@ import { HoldTimer, PositionStabilizer, SequenceCounter, classifyHand, createCap
 import type { HandTrackingFrame, Handedness, PositionClassification, TrackedHand } from '../../tracking'
 import type { TendonPosition } from '../../shared/types'
 import type { ReferencePosePoint } from '../../tracking/referencePoses'
+import { SessionRecorder } from '../../data/sessionRecorder'
 
 const POSITIONS: TendonPosition[] = ['STRAIGHT', 'HOOK', 'FULL_FIST', 'TABLETOP', 'STRAIGHT_FIST']
 const POSITION_INSTRUCTIONS: Record<TendonPosition, string> = {
@@ -39,7 +40,8 @@ interface HoldDebugState {
 }
 
 export interface ExerciseProps {
-  onComplete: () => void
+  /** Receives the recorder holding form scores and angles per position. */
+  onComplete: (recorder: SessionRecorder) => void
   onExit: () => void
   holdDurationMs?: number
   targetSequences?: number
@@ -68,6 +70,8 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
   const lastFrameTimestamp = useRef(0)
   const trackedHandRef = useRef<TrackedHand | null>(null)
   const capturedPosesRef = useRef<CapturedPoses>(capturedPoses)
+  const recorder = useRef(new SessionRecorder())
+  const lastFrameAt = useRef<number | null>(null)
 
   const target = POSITIONS[targetIndex]
   capturedPosesRef.current = capturedPoses
@@ -131,6 +135,7 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
     if (!hand || paused) {
       targetStabilizer.current.reset()
       holdTimer.current.reset()
+      lastFrameAt.current = null
       setAnalysis(null)
       setHoldProgress(0)
       setHoldDebug({ detected: 'UNKNOWN', similarity: 0, trackingValid: Boolean(hand), eligible: false, blockedReason: paused ? 'Exercise is paused.' : 'Tracking lost — place one hand in view.', elapsedMs: 0 })
@@ -157,6 +162,9 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
       ? frame.timestamp
       : performance.now()
     lastFrameTimestamp.current = timestamp
+    const frameSeconds = lastFrameAt.current === null ? 0 : Math.min(0.2, Math.max(0, (timestamp - lastFrameAt.current) / 1000))
+    lastFrameAt.current = timestamp
+    if (targetFit.score >= 30) recorder.current.sample(target, targetFit.score, targetFit.angles.fingers, frameSeconds)
     const hold = holdTimer.current.update(timestamp, isCorrect)
     const blockedReason = !targetFit.angles.valid
       ? 'Joint angles are not valid yet.'
@@ -174,6 +182,7 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
     if (hold.completed) {
       const next = sequence.current.completeCurrent(target)
       if (next.advanced) {
+        recorder.current.completeRep(target)
         holdTimer.current.reset()
         targetStabilizer.current.reset()
         setHoldProgress(0)
@@ -188,6 +197,7 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
   const togglePause = () => {
     holdTimer.current.reset()
     targetStabilizer.current.reset()
+    lastFrameAt.current = null
     setHoldProgress(0)
     setPaused((value) => !value)
   }
@@ -244,7 +254,7 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
         <div className="flex flex-wrap gap-1.5" aria-label="Exercise progress">
           {POSITIONS.map((position, index) => <span key={position} className={`rounded-full px-2.5 py-1.5 text-xs font-semibold ${index === targetIndex ? 'bg-teal-800 text-white' : index < targetIndex ? 'bg-teal-100 text-teal-800' : 'bg-slate-100 text-slate-500'}`}>{index + 1}. {position.replace('_', ' ')}</span>)}
         </div>
-        <button type="button" className="rounded-xl bg-teal-800 px-4 py-2.5 text-sm font-bold text-white hover:bg-teal-900" onClick={onComplete}>Finish exercise</button>
+        <button type="button" className="rounded-xl bg-teal-800 px-4 py-2.5 text-sm font-bold text-white hover:bg-teal-900" onClick={() => onComplete(recorder.current)}>Finish exercise</button>
       </div>
       <p className="text-center text-xs text-slate-500">Prototype movement guidance — not a clinical measurement. Stop if you feel pain.</p>
     </section>

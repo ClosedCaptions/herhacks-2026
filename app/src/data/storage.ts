@@ -3,6 +3,7 @@ import type { PositionResult, Session, Symptoms, TendonPosition } from '../share
 const SESSIONS_KEY = 'handrehab:v1:sessions'
 const GOAL_KEY = 'handrehab:v1:goal'
 const CHECKINS_KEY = 'handrehab:v1:checkins'
+const CUSTOM_KEY = 'handrehab:v1:custom-exercises'
 
 export interface Goal {
   sessions_per_day: number
@@ -87,6 +88,72 @@ function dropCheckInsCoveredBy(session: Session): void {
   write(CHECKINS_KEY, kept)
 }
 
+// ---------- Custom exercises (made from a photo) ----------
+
+export interface CustomRule {
+  op: '<' | '>'
+  value: number
+}
+
+export type FingerKey = 'index' | 'middle' | 'ring' | 'little'
+
+export interface JointAngles {
+  mcp: number
+  pip: number
+  dip: number
+}
+
+export interface JointRulesStored {
+  mcp: CustomRule
+  pip: CustomRule
+  dip: CustomRule
+}
+
+export interface CustomExercise {
+  id: string
+  name: string
+  createdAt: string
+  /** Bend in degrees for each finger, as read from the photo and adjusted by the user (0 = straight). */
+  fingers: Record<FingerKey, JointAngles>
+  /** Thumb position: reach (about 1.0 out to the side, 0.3 across the palm) and tip bend in degrees. */
+  thumb: { reach: number; ip: number }
+  /** Target rules per finger, derived from the angles. */
+  rules: Record<FingerKey, JointRulesStored>
+  description: string
+  tip: string
+  jointTips: { mcp: string; pip: string; dip: string; thumb?: string }
+  /** Small JPEG data URL (about 160 px) so the exercise is recognisable in the list. */
+  thumbnail?: string
+}
+
+const FINGER_LIST: FingerKey[] = ['index', 'middle', 'ring', 'little']
+
+/** Exercises saved before per-finger angles used one set of angles for all fingers. */
+function upgrade(raw: any): CustomExercise {
+  if (raw?.fingers) return { thumb: { reach: 0.65, ip: 0 }, ...raw } as CustomExercise
+  const fingers = {} as Record<FingerKey, JointAngles>
+  const rules = {} as Record<FingerKey, JointRulesStored>
+  for (const f of FINGER_LIST) {
+    fingers[f] = { ...raw.angles }
+    rules[f] = { ...raw.rules }
+  }
+  const { angles: _angles, ...rest } = raw
+  return { ...rest, thumb: { reach: 0.65, ip: 0 }, fingers, rules } as CustomExercise
+}
+
+export function getCustomExercises(): CustomExercise[] {
+  const data = read<unknown[]>(CUSTOM_KEY)
+  return Array.isArray(data) ? data.map(upgrade) : []
+}
+
+export function saveCustomExercise(exercise: CustomExercise): void {
+  write(CUSTOM_KEY, [...getCustomExercises().filter((e) => e.id !== exercise.id), exercise])
+}
+
+export function deleteCustomExercise(id: string): void {
+  write(CUSTOM_KEY, getCustomExercises().filter((e) => e.id !== id))
+}
+
 // ---------- Goal ----------
 
 export function getGoal(): Goal {
@@ -106,6 +173,7 @@ export function clearAll(): void {
     localStorage.removeItem(SESSIONS_KEY)
     localStorage.removeItem(GOAL_KEY)
     localStorage.removeItem(CHECKINS_KEY)
+    localStorage.removeItem(CUSTOM_KEY)
   } catch {
     // ignore
   }
@@ -132,7 +200,7 @@ const POSITIONS: { position: TendonPosition; base: number; rom: [number, number,
   { position: 'HOOK', base: -4, rom: [10, 75, 55] },
   { position: 'FULL_FIST', base: -2, rom: [80, 95, 65] },
   { position: 'TABLETOP', base: -3, rom: [80, 8, 8] },
-  { position: 'STRAIGHT_FIST', base: -5, rom: [10, 85, 60] },
+  { position: 'STRAIGHT_FIST', base: -5, rom: [80, 90, 18] },
 ]
 
 export type DemoScenario = 'improving' | 'plateau' | 'worsening' | 'grip_drop' | 'new_user' | 'no_checkins'

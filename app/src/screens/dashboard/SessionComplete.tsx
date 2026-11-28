@@ -1,10 +1,34 @@
 import { useEffect, useState } from 'react'
 import { getCoachFeedback, getSafetyFlag, positionLabel } from '../../coach/coach'
-import { getSessions } from '../../data/storage'
+import {
+  DEFAULT_THRESHOLDS,
+  JOINT_NAMES,
+  STATUS_TEXT,
+  aimText,
+  checkPosition,
+  directionText,
+  hasAngles,
+  loadThresholds,
+  type JointCheck,
+  type Thresholds,
+} from '../../coach/thresholds'
+import { customExerciseId } from '../../data/customSession'
+import { FindCare } from './FindCare'
+import { getCustomExercises, getSessions } from '../../data/storage'
 import type { CoachFeedback, Session, Symptoms } from '../../shared/types'
 
 export interface SessionCompleteProps {
   session: Session
+  /** Opens the Find care tab. */
+  onFindCare?: () => void
+}
+
+function summaryText(joints: JointCheck[]): string {
+  const bad = joints.filter((j) => j.status !== 'ok')
+  if (!bad.length) return 'All parts of your fingers were in the right position.'
+  const names = bad.map((j) => JOINT_NAMES[j.joint].name.toLowerCase())
+  const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+  return `Most to work on: ${list}.`
 }
 
 const SYMPTOM_ROWS: { key: 'tingling' | 'numbness' | 'pain'; label: string }[] = [
@@ -29,8 +53,17 @@ function SymptomChange({ before, after }: { before?: Symptoms; after?: Symptoms 
   )
 }
 
-export function SessionComplete({ session }: SessionCompleteProps) {
+export function SessionComplete({ session, onFindCare }: SessionCompleteProps) {
   const [feedback, setFeedback] = useState<CoachFeedback | null>(null)
+  const [thresholds, setThresholds] = useState<Thresholds>(DEFAULT_THRESHOLDS)
+
+  useEffect(() => {
+    let cancelled = false
+    loadThresholds().then((t) => !cancelled && setThresholds(t))
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   // Include this session even if it has not been saved yet.
   const saved = getSessions()
@@ -49,6 +82,8 @@ export function SessionComplete({ session }: SessionCompleteProps) {
   }, [session.id])
 
   const positions = session.positions ?? []
+  const customId = customExerciseId(session.id)
+  const customName = customId ? getCustomExercises().find((e) => e.id === customId)?.name ?? 'Your own exercise' : null
 
   return (
     <section className="space-y-6">
@@ -65,7 +100,21 @@ export function SessionComplete({ session }: SessionCompleteProps) {
           </p>
         )}
 
-        <h3 className="mt-8 text-xl font-semibold text-teal-950">Form by position</h3>
+        {customName ? (
+          <>
+            <h3 className="mt-8 text-xl font-semibold text-teal-950">Your exercise: {customName}</h3>
+            <p className="mt-2 text-lg text-slate-800">
+              Your hand matched the target pose by {Math.round(session.formScore)}% on average
+              {session.repetitions ? `, over ${session.repetitions} held repetition${session.repetitions === 1 ? '' : 's'}.` : '.'}
+            </p>
+          </>
+        ) : (
+          <>
+        <h3 className="mt-8 text-xl font-semibold text-teal-950">How each position went</h3>
+        <p className="mt-1 text-base text-slate-700">
+          The form score (0–100) shows how closely your hand matched each position. Below it, we check how much each
+          part of your fingers bent. 0° means perfectly straight, and a bigger number means more bend.
+        </p>
         {positions.length ? (
           <ul className="mt-3 space-y-3">
             {positions.map((p) => (
@@ -73,7 +122,7 @@ export function SessionComplete({ session }: SessionCompleteProps) {
                 <div className="flex items-baseline justify-between gap-4 text-lg text-teal-950">
                   <span className="font-semibold">{positionLabel(p.position)}</span>
                   <span>
-                    {p.repetitions} reps · form {Math.round(p.formScore)}
+                    {p.repetitions} {p.repetitions === 1 ? "repetition" : "repetitions"} · form score {Math.round(p.formScore)}
                   </span>
                 </div>
                 <div
@@ -83,11 +132,45 @@ export function SessionComplete({ session }: SessionCompleteProps) {
                 >
                   <div className="h-full rounded-full bg-teal-700" style={{ width: `${Math.min(100, Math.max(0, p.formScore))}%` }} />
                 </div>
+                {hasAngles(p.rangeOfMotion) &&
+                  (() => {
+                    const check = checkPosition(thresholds, p.position, p.rangeOfMotion)
+                    return (
+                      <div className="mt-3">
+                        <p className="text-base font-semibold text-teal-950">
+                          Hand position accuracy: {check.matchScore}%
+                        </p>
+                        <p className="text-base text-slate-700">{summaryText(check.joints)}</p>
+                        <ul className="mt-2 grid gap-2 sm:grid-cols-3">
+                          {check.joints.map((j) => {
+                            const st = STATUS_TEXT[j.status]
+                            const dir = directionText(j.value, j.rule)
+                            return (
+                              <li key={j.joint} className={`rounded-xl p-3 text-base ${st.cls}`}>
+                                <span className="block font-semibold">
+                                  {st.icon} {JOINT_NAMES[j.joint].name}: {st.label}
+                                </span>
+                                <span className="block text-sm opacity-90">{JOINT_NAMES[j.joint].where}</span>
+                                <span className="mt-1 block">
+                                  Yours: {Math.round(j.value)}° bend{dir && ` (${dir.toLowerCase()})`}
+                                </span>
+                                <span className="block">{aimText(j.rule)}</span>
+                              </li>
+                            )
+                          })}
+                        </ul>
+                        {check.cue && <p className="mt-2 text-base text-slate-800">Tip: {check.cue}.</p>}
+                      </div>
+                    )
+                  })()}
               </li>
             ))}
           </ul>
         ) : (
           <p className="mt-3 text-lg text-slate-700">No position details were recorded.</p>
+        )}
+
+          </>
         )}
 
         <h3 className="mt-8 text-xl font-semibold text-teal-950">How you felt (before → after)</h3>
@@ -129,6 +212,17 @@ export function SessionComplete({ session }: SessionCompleteProps) {
         <div role="note" className="rounded-3xl border-2 border-orange-400 bg-orange-50 p-6 sm:p-8">
           <h3 className="text-xl font-semibold text-orange-900">Worth a conversation with a professional</h3>
           <p className="mt-2 text-lg text-orange-950">{safety}</p>
+          {onFindCare ? (
+            <button
+              type="button"
+              className="mt-4 rounded-2xl bg-orange-700 px-6 py-4 text-lg font-semibold text-white hover:bg-orange-800 focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-teal-700"
+              onClick={onFindCare}
+            >
+              Find care near me
+            </button>
+          ) : (
+            <FindCare compact />
+          )}
         </div>
       )}
 

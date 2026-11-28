@@ -10,11 +10,16 @@ import {
   YAxis,
 } from 'recharts'
 import { getSafetyFlag, getWeeklySummary, getWeeklySummaryAI, positionLabel, type WeeklySummary } from '../../coach/coach'
-import { DEMO_SCENARIOS, clearAll, getCheckIns, getSessions, loadDemoData, type DemoScenario } from '../../data/storage'
+import { customExerciseId } from '../../data/customSession'
+import { DEMO_SCENARIOS, clearAll, getCheckIns, getCustomExercises, getSessions, loadDemoData, type DemoScenario } from '../../data/storage'
 import type { Session, Symptoms, TendonPosition } from '../../shared/types'
+import { CustomExercises } from './CustomExercises'
+import { EvaluateExercise } from './EvaluateExercise'
 
 export interface DashboardProps {
   onStartSession?: () => void
+  /** Opens the Find care tab. */
+  onFindCare?: () => void
 }
 
 const TEAL = '#0f766e'
@@ -23,6 +28,9 @@ const INDIGO = '#4f46e5'
 const AMBER = '#b7791f'
 const SLATE = '#475569'
 const GRID = '#cbd5d1'
+
+// Extra line colours for the user's own exercises, assigned in the order they appear.
+const CUSTOM_COLORS = ['#be185d', '#0369a1', '#4d7c0f', '#7c3aed', '#b45309']
 
 const POSITION_ORDER: TendonPosition[] = ['STRAIGHT', 'HOOK', 'FULL_FIST', 'TABLETOP', 'STRAIGHT_FIST']
 const POSITION_COLORS: Record<TendonPosition, string> = {
@@ -100,7 +108,7 @@ function DataTable({ head, rows }: { head: string[]; rows: (string | number)[][]
   )
 }
 
-export function Dashboard({ onStartSession }: DashboardProps) {
+export function Dashboard({ onStartSession, onFindCare }: DashboardProps) {
   const [sessions, setSessions] = useState<Session[]>(() => getSessions())
   const [checkIns, setCheckIns] = useState(() => getCheckIns())
   const [scenario, setScenario] = useState<DemoScenario>('improving')
@@ -127,15 +135,23 @@ export function Dashboard({ onStartSession }: DashboardProps) {
     return points.map(({ at, r }) => ({ date: dateLabel(at), Tingling: r.tingling, Numbness: r.numbness, Pain: r.pain }))
   }, [sessions, checkIns])
 
-  const formData = useMemo(
-    () =>
-      sessions.map((s) => {
-        const row: Record<string, string | number | undefined> = { date: dateLabel(s.completedAt) }
-        for (const p of s.positions) row[positionLabel(p.position)] = Math.round(p.formScore)
-        return row
-      }),
-    [sessions],
-  )
+  // Form score per built-in position, plus one line per exercise the user made themselves.
+  const { formData, customLines } = useMemo(() => {
+    const names = new Map(getCustomExercises().map((e) => [e.id, e.name]))
+    const lines: string[] = []
+    const data = sessions.map((s) => {
+      const row: Record<string, string | number | undefined> = { date: dateLabel(s.completedAt) }
+      for (const p of s.positions) row[positionLabel(p.position)] = Math.round(p.formScore)
+      const customId = customExerciseId(s.id)
+      if (customId) {
+        const line = `Own: ${names.get(customId) ?? 'your exercise'}`
+        if (!lines.includes(line)) lines.push(line)
+        row[line] = Math.round(s.formScore)
+      }
+      return row
+    })
+    return { formData: data, customLines: lines }
+  }, [sessions])
 
   const gripData = useMemo(
     () =>
@@ -193,6 +209,7 @@ export function Dashboard({ onStartSession }: DashboardProps) {
 
   if (!sessions.length && !checkIns.length) {
     return (
+      <div className="space-y-6">
       <section className="rounded-3xl bg-white p-8 text-center shadow-sm ring-1 ring-teal-900/5 sm:p-12">
         <p className="text-base font-semibold uppercase tracking-[0.18em] text-teal-800">Dashboard</p>
         <h2 className="mt-2 text-3xl font-semibold text-teal-950">No sessions yet</h2>
@@ -207,6 +224,9 @@ export function Dashboard({ onStartSession }: DashboardProps) {
           {demoLoader}
         </div>
       </section>
+      <EvaluateExercise sessions={sessions} />
+      <CustomExercises />
+      </div>
     )
   }
 
@@ -246,6 +266,15 @@ export function Dashboard({ onStartSession }: DashboardProps) {
         <div role="note" className="rounded-3xl border-2 border-orange-400 bg-orange-50 p-6">
           <h3 className="text-xl font-semibold text-orange-900">Worth a conversation with a professional</h3>
           <p className="mt-1 text-lg text-orange-950">{safety}</p>
+          {onFindCare && (
+            <button
+              type="button"
+              className="mt-4 rounded-2xl bg-orange-700 px-6 py-4 text-lg font-semibold text-white hover:bg-orange-800 focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-teal-700"
+              onClick={onFindCare}
+            >
+              Find care near me
+            </button>
+          )}
         </div>
       )}
 
@@ -316,8 +345,8 @@ export function Dashboard({ onStartSession }: DashboardProps) {
 
       {latest && (
         <>
-      <Card title="Form score by position" note="Higher is better (0–100).">
-        <div className="h-96 w-full" role="img" aria-label="Line chart of form score for each hand position over time">
+      <Card title="Form score by position" note="Higher is better (0–100). Your own exercises appear as dashed lines.">
+        <div className="h-96 w-full" role="img" aria-label="Line chart of form score for each hand position and each of your own exercises over time">
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={formData} margin={{ top: 8, right: 16, bottom: 0, left: 0 }}>
               <CartesianGrid stroke={GRID} strokeDasharray="3 3" vertical={false} />
@@ -336,12 +365,28 @@ export function Dashboard({ onStartSession }: DashboardProps) {
                   connectNulls
                 />
               ))}
+              {customLines.map((line, i) => (
+                <Line
+                  key={line}
+                  type="monotone"
+                  dataKey={line}
+                  stroke={CUSTOM_COLORS[i % CUSTOM_COLORS.length]}
+                  strokeWidth={3}
+                  strokeDasharray="8 4"
+                  dot={{ r: 4 }}
+                  connectNulls
+                />
+              ))}
             </LineChart>
           </ResponsiveContainer>
         </div>
         <DataTable
-          head={['Date', ...POSITION_ORDER.map(positionLabel)]}
-          rows={formData.map((d) => [d.date as string, ...POSITION_ORDER.map((p) => d[positionLabel(p)] ?? '–')])}
+          head={['Date', ...POSITION_ORDER.map(positionLabel), ...customLines]}
+          rows={formData.map((d) => [
+            d.date as string,
+            ...POSITION_ORDER.map((p) => d[positionLabel(p)] ?? '–'),
+            ...customLines.map((l) => d[l] ?? '–'),
+          ])}
         />
       </Card>
 
@@ -369,6 +414,9 @@ export function Dashboard({ onStartSession }: DashboardProps) {
 
         </>
       )}
+
+      <EvaluateExercise sessions={sessions} />
+      <CustomExercises />
 
       <p className="px-2 text-base text-slate-600">
         General exercise guidance only. Not medical advice. Talk to a doctor or hand therapist about your symptoms.
