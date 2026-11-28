@@ -39,19 +39,33 @@ const weeklySchema = {
   required: ['headline', 'trends', 'focus_next_week'],
 }
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+/** Retry quickly on temporary overload (503) or rate limit (429); the client gives up after 5 s. */
 async function generate(prompt: string, schema: object): Promise<Record<string, unknown>> {
   if (!ai) throw new Error('no-api-key')
-  const response = await ai.models.generateContent({
-    model: MODEL,
-    contents: prompt,
-    config: {
-      systemInstruction: SYSTEM_PROMPT,
-      responseMimeType: 'application/json',
-      responseSchema: schema,
-      temperature: 0.4,
-    },
-  })
-  return JSON.parse(response.text ?? '{}')
+  let lastError: unknown
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const response = await ai.models.generateContent({
+        model: MODEL,
+        contents: prompt,
+        config: {
+          systemInstruction: SYSTEM_PROMPT,
+          responseMimeType: 'application/json',
+          responseSchema: schema,
+          temperature: 0.4,
+        },
+      })
+      return JSON.parse(response.text ?? '{}')
+    } catch (err) {
+      lastError = err
+      const msg = err instanceof Error ? err.message : String(err)
+      if (!/"code":\s*(503|429)|UNAVAILABLE|RESOURCE_EXHAUSTED/.test(msg)) break
+      await sleep(600)
+    }
+  }
+  throw lastError
 }
 
 /** Strip a session down to the fields the coach needs. */
