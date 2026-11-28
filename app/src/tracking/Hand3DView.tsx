@@ -177,7 +177,9 @@ function HandModel({ hand, variant, jointColors, replayToken = 0, replayFrom }: 
   const live = variant === 'live'
   const ghost = variant === 'ghost'
   const materialColor = live ? '#2b9c91' : variant === 'reference' ? '#b4e9dc' : '#6bd5c8'
-  const opacity = ghost ? 0.22 : variant === 'reference' ? 0.82 : 1
+  // The reference is intentionally solid and light so its shape reads as a
+  // hand, rather than a translucent overlay or a floating palm blob.
+  const opacity = ghost ? 0.22 : 1
 
   return (
     <group>

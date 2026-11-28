@@ -33,6 +33,12 @@ for (const [position, pose] of poses) {
   const classification = classifyHand(referenceHand, position)
   equal(classification.position, position, `${position} reference should satisfy its provisional classifier target`)
   ok(classification.score >= 58, `${position} reference should clear its provisional target score`)
+  const indexAngles = calculateFingerAngles(pose as unknown as HandPoint[]).fingers.index
+  if (position === 'STRAIGHT') ok((indexAngles.pip ?? 180) < 8 && (indexAngles.dip ?? 180) < 8, 'straight pose should keep PIP/DIP extended')
+  if (position === 'HOOK') ok((indexAngles.mcp ?? 180) < 10 && (indexAngles.pip ?? 0) > 60 && (indexAngles.dip ?? 0) > 30, 'hook pose should flex only PIP/DIP')
+  if (position === 'FULL_FIST') ok((indexAngles.mcp ?? 0) > 40 && (indexAngles.pip ?? 0) > 60 && (indexAngles.dip ?? 0) > 35, 'full fist should flex all finger joints')
+  if (position === 'TABLETOP') ok((indexAngles.mcp ?? 0) > 55 && (indexAngles.pip ?? 180) < 10 && (indexAngles.dip ?? 180) < 10, 'tabletop should flex MCP while keeping PIP/DIP extended')
+  if (position === 'STRAIGHT_FIST') ok((indexAngles.mcp ?? 0) > 35 && (indexAngles.pip ?? 0) > 55 && (indexAngles.dip ?? 180) < 50, 'straight fist should keep DIP relatively extended')
 }
 equal(serialized.size, 5, 'reference poses should be geometrically distinct')
 const straightFistAngles = calculateFingerAngles(getReferencePose('STRAIGHT_FIST', 'Right') as unknown as HandPoint[]).fingers.index

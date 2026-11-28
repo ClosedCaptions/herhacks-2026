@@ -14,7 +14,6 @@ export interface ReferencePosePoint {
 // straight finger begins along its wrist-to-MCP vector. That keeps the
 // straight pose anatomical instead of reading as four elongated posts.
 const FINGER_BASES = [0.16, 0.05, -0.05, -0.14]
-const FINGER_BASE_Y = -0.25
 const FINGER_CHAINS = [[5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16], [17, 18, 19, 20]]
 const SEGMENT_LENGTHS = [
   [0.30, 0.24, 0.18],
@@ -36,10 +35,6 @@ function point(x: number, y: number, z = 0): ReferencePosePoint {
   return { x, y, z }
 }
 
-function shortestAngleDelta(from: number, to: number): number {
-  return ((to - from + 540) % 360) - 180
-}
-
 function retargetMcpFlexion(mcp: number | null, pip: number | null, dip: number | null): number {
   if (mcp == null) return 0
   // The wrist-to-MCP angle includes the natural fan-out of an open hand. A
@@ -53,43 +48,35 @@ function retargetMcpFlexion(mcp: number | null, pip: number | null, dip: number 
   return Math.max(0, Math.min(120, mcp - 18))
 }
 
-function makeCanonicalPose(position: TendonPosition): ReferencePosePoint[] {
+function makeForwardKinematicPose(flexion: [number, number, number], tabletop = false, compactThumb = false): ReferencePosePoint[] {
   const points = Array.from({ length: 21 }, () => point(0, 0, 0))
+  // The palm anchors never change between poses. Only phalange directions
+  // change, so the renderer's rounded palm stays rigid while fingers remain
+  // attached to the same MCP locations.
   points[0] = point(0, 0, 0.02)
 
   FINGER_CHAINS.forEach((chain, fingerIndex) => {
-    // Fixed palm anchors plus fixed segment lengths make every pose a forward-
-    // kinematic variation of the same hand rather than unrelated coordinates.
     const baseX = FINGER_BASES[fingerIndex]
-    let current = point(baseX, FINGER_BASE_Y, 0)
+    const baseY = [-0.36, -0.39, -0.37, -0.32][fingerIndex]
+    let current = point(baseX, baseY, 0)
     points[chain[0]] = current
-    // Heading is measured clockwise from the upward direction. Aligning the
-    // straight pose with the wrist-to-MCP vector keeps MCP flexion near zero.
-    const straightHeading = (Math.atan2(baseX, -FINGER_BASE_Y) * 180) / Math.PI
-    const palmHeading = (Math.atan2(-baseX, -1) * 180) / Math.PI + 360
-    const compactCurlHeading = straightHeading + shortestAngleDelta(straightHeading, palmHeading) * 0.7
-    const headings = position === 'FULL_FIST'
-      ? [compactCurlHeading, compactCurlHeading, compactCurlHeading]
-      : position === 'STRAIGHT_FIST'
-        ? [straightHeading + 80, straightHeading + 80, straightHeading + 80]
-        : position === 'HOOK'
-          ? [straightHeading, straightHeading + 82, straightHeading + 130]
-          : [straightHeading, straightHeading, straightHeading]
-    const depthHeadings = position === 'FULL_FIST'
-      ? [0, 78, 126]
-      : position === 'STRAIGHT_FIST'
-        ? [0, 65, 99]
-        : position === 'TABLETOP'
-          ? [62, 62, 62]
-          : [0, 0, 0]
-    FLEXION[position].forEach((_flexion, segmentIndex) => {
-      const radians = (headings[segmentIndex] * Math.PI) / 180
-      const depthRadians = (depthHeadings[segmentIndex] * Math.PI) / 180
+    const straightHeading = Math.atan2(baseY, baseX)
+    // Index curls toward the thumb on the left side of the image; ring and
+    // little curl in the opposite direction. This keeps a fist compact
+    // without making every finger converge on the same point.
+    const bendSign = baseX > 0.08 ? -1 : 1
+    let heading = straightHeading
+    flexion.forEach((jointFlexion, segmentIndex) => {
+      if (!tabletop) heading += (jointFlexion * Math.PI / 180) * bendSign
+      // Tabletop rotates the whole finger chain at the MCP. Keeping the
+      // depth direction identical across all three segments leaves PIP/DIP
+      // extended instead of accidentally folding them too.
+      const depth = tabletop ? flexion[0] * Math.PI / 180 : 0
       const length = SEGMENT_LENGTHS[fingerIndex][segmentIndex]
       current = point(
-        current.x + Math.sin(radians) * Math.cos(depthRadians) * length,
-        current.y - Math.cos(radians) * Math.cos(depthRadians) * length,
-        current.z + Math.sin(depthRadians) * length,
+        current.x + Math.cos(heading) * Math.cos(depth) * length,
+        current.y + Math.sin(heading) * Math.cos(depth) * length,
+        current.z + Math.sin(depth) * length,
       )
       points[chain[segmentIndex + 1]] = current
     })
@@ -97,49 +84,33 @@ function makeCanonicalPose(position: TendonPosition): ReferencePosePoint[] {
 
   const thumbStraight = [point(0.14, 0.01, 0.04), point(0.30, -0.05, 0.04), point(0.40, -0.20, 0.04), point(0.43, -0.36, 0.04)]
   const thumbAcrossPalm = [point(0.14, 0.01, 0.04), point(0.29, -0.08, 0.04), point(0.13, -0.28, 0.04), point(-0.03, -0.34, 0.04)]
-  ;[1, 2, 3, 4].forEach((index, offset) => { points[index] = (position === 'FULL_FIST' || position === 'STRAIGHT_FIST' ? thumbAcrossPalm : thumbStraight)[offset] })
+  ;[1, 2, 3, 4].forEach((index, offset) => { points[index] = (compactThumb ? thumbAcrossPalm : thumbStraight)[offset] })
   return points
 }
 
+function makeCanonicalPose(position: TendonPosition): ReferencePosePoint[] {
+  return makeForwardKinematicPose(FLEXION[position], position === 'TABLETOP')
+}
+
 function makeAngleDrivenPose(angles: FingerAngleSet): ReferencePosePoint[] {
-  const points = Array.from({ length: 21 }, () => point(0, 0, 0))
-  points[0] = point(0, 0, 0.02)
   const fingers: (keyof FingerAngleSet)[] = ['index', 'middle', 'ring', 'little']
-
+  const flexion: [number, number, number] = [
+    Math.max(0, Math.min(120, angles[fingers[1]].mcp ?? 0)),
+    Math.max(0, Math.min(120, angles[fingers[1]].pip ?? 0)),
+    Math.max(0, Math.min(80, angles[fingers[1]].dip ?? 0)),
+  ]
+  const pose = makeForwardKinematicPose(flexion, flexion[0] >= 38 && flexion[1] < 35 && flexion[2] < 38, (angles.index.mcp ?? 0) > 70)
   FINGER_CHAINS.forEach((chain, fingerIndex) => {
-    const baseX = FINGER_BASES[fingerIndex]
-    let current = point(baseX, FINGER_BASE_Y, 0)
-    points[chain[0]] = current
-    const straightHeading = (Math.atan2(baseX, -FINGER_BASE_Y) * 180) / Math.PI
-    const palmHeading = (Math.atan2(-baseX, -1) * 180) / Math.PI + 360
     const finger = angles[fingers[fingerIndex]]
-    const rawMcp = Math.max(0, Math.min(120, finger.mcp ?? 0))
-    const pip = Math.max(0, Math.min(120, finger.pip ?? 0))
-    const dip = Math.max(0, Math.min(80, finger.dip ?? 0))
-    const mcp = retargetMcpFlexion(rawMcp, pip, dip)
-    const isTabletop = rawMcp >= 38 && pip < 35 && dip < 38
-    const compactHeading = straightHeading + shortestAngleDelta(straightHeading, palmHeading) * 0.7 * (mcp / 120)
-    const headings = isTabletop ? [straightHeading, straightHeading, straightHeading] : [compactHeading, compactHeading, compactHeading]
-    const depthHeadings = isTabletop ? [mcp, mcp, mcp] : [0, pip, Math.min(160, pip + dip)]
-
-    ;[0, 1, 2].forEach((segmentIndex) => {
-      const radians = (headings[segmentIndex] * Math.PI) / 180
-      const depthRadians = (depthHeadings[segmentIndex] * Math.PI) / 180
-      const length = SEGMENT_LENGTHS[fingerIndex][segmentIndex]
-      current = point(
-        current.x + Math.sin(radians) * Math.cos(depthRadians) * length,
-        current.y - Math.cos(radians) * Math.cos(depthRadians) * length,
-        current.z + Math.sin(depthRadians) * length,
-      )
-      points[chain[segmentIndex + 1]] = current
-    })
+    const fingerFlexion: [number, number, number] = [
+      retargetMcpFlexion(finger.mcp, finger.pip, finger.dip),
+      Math.max(0, Math.min(120, finger.pip ?? 0)),
+      Math.max(0, Math.min(80, finger.dip ?? 0)),
+    ]
+    const fingerPose = makeForwardKinematicPose(fingerFlexion, fingerFlexion[0] >= 38 && fingerFlexion[1] < 35 && fingerFlexion[2] < 38, (finger.mcp ?? 0) > 70)
+    chain.forEach((landmark) => { pose[landmark] = fingerPose[landmark] })
   })
-
-  const thumb = angles.index.mcp != null && angles.index.mcp > 70
-    ? [point(0.14, 0.01, 0.04), point(0.28, -0.08, 0.04), point(0.12, -0.25, 0.04), point(-0.02, -0.31, 0.04)]
-    : [point(0.14, 0.01, 0.04), point(0.30, -0.05, 0.04), point(0.40, -0.20, 0.04), point(0.43, -0.36, 0.04)]
-  ;[1, 2, 3, 4].forEach((index, offset) => { points[index] = thumb[offset] })
-  return points
+  return pose
 }
 
 export function getReferencePose(position: TendonPosition, handedness: Handedness = 'Right'): ReferencePosePoint[] {
