@@ -44,7 +44,88 @@ function previousSessions(latest: Session, history: Session[]): Session[] {
 
 // ---------- per-session feedback ----------
 
+const AI_TIMEOUT_MS = 5000
+const DEMO_KEY = 'demoMode'
+
+/** Demo mode: saved sample AI answers, no network. Toggle from the console: toggleDemoMode() */
+export function isDemoMode(): boolean {
+  try {
+    return localStorage.getItem(DEMO_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
+
+export function toggleDemoMode(): boolean {
+  const next = !isDemoMode()
+  try {
+    localStorage.setItem(DEMO_KEY, String(next))
+  } catch {
+    // ignore
+  }
+  console.info(`Demo mode ${next ? 'ON (saved AI responses, no network)' : 'OFF (live AI with template fallback)'}`)
+  return next
+}
+
+if (typeof window !== 'undefined') {
+  ;(window as unknown as { toggleDemoMode: typeof toggleDemoMode }).toggleDemoMode = toggleDemoMode
+}
+
+const SAMPLE_FEEDBACK: CoachFeedback = {
+  summary: 'A steady session: you moved through all five positions with good control.',
+  win: 'Your Hook and Full fist positions looked smoother than your earlier sessions. Nice work!',
+  focus_next: 'Slow down on the Tabletop position and let your fingers straighten fully before holding.',
+  symptom_trend: 'Your tingling has been easing over the past couple of weeks, which is encouraging.',
+  encouragement: 'Consistency is paying off. Keep this gentle rhythm going!',
+  source: 'gemini',
+}
+
+const SAMPLE_WEEKLY: WeeklySummary = {
+  headline: 'A strong, consistent week',
+  trends: [
+    'You practised on most days this week.',
+    'Your form scores climbed compared with last week.',
+    'Tingling and numbness are trending down.',
+  ],
+  focus_next_week: 'Keep practising daily and take extra care with your weakest position.',
+  source: 'gemini',
+}
+
+async function postJson(path: string, body: unknown): Promise<unknown> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), AI_TIMEOUT_MS)
+  try {
+    const res = await fetch(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    return await res.json()
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+const isStr = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0
+
+function validFeedback(d: any): d is CoachFeedback {
+  return d && ['summary', 'win', 'focus_next', 'symptom_trend', 'encouragement'].every((k) => isStr(d[k]))
+}
+
+function validWeekly(d: any): d is WeeklySummary {
+  return d && isStr(d.headline) && isStr(d.focus_next_week) && Array.isArray(d.trends) && d.trends.every(isStr)
+}
+
 export async function getCoachFeedback(latest: Session, history: Session[]): Promise<CoachFeedback> {
+  if (isDemoMode()) return SAMPLE_FEEDBACK
+  try {
+    const data = await postJson('/api/coach', { latest, history })
+    if (validFeedback(data)) return { ...data, source: 'gemini' }
+  } catch {
+    // fall through to template
+  }
   return templateFeedback(latest, history)
 }
 
@@ -159,7 +240,21 @@ export function getSafetyFlag(sessions: Session[]): string | null {
 
 const DAY = 24 * 60 * 60 * 1000
 
+/** Instant template summary (synchronous). */
 export function getWeeklySummary(sessions: Session[]): WeeklySummary {
+  return templateWeekly(sessions)
+}
+
+/** AI summary with template fallback. */
+export async function getWeeklySummaryAI(sessions: Session[]): Promise<WeeklySummary> {
+  if (!sessions.length) return templateWeekly(sessions)
+  if (isDemoMode()) return SAMPLE_WEEKLY
+  try {
+    const data = await postJson('/api/weekly', { sessions })
+    if (validWeekly(data)) return { headline: data.headline, trends: data.trends, focus_next_week: data.focus_next_week, source: 'gemini' }
+  } catch {
+    // fall through to template
+  }
   return templateWeekly(sessions)
 }
 

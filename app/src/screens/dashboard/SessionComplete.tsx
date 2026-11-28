@@ -97,7 +97,12 @@ export function SessionComplete({ session }: SessionCompleteProps) {
       </div>
 
       <div className="rounded-3xl bg-white p-6 shadow-sm ring-1 ring-teal-900/5 sm:p-10" aria-live="polite">
-        <h3 className="text-xl font-semibold text-teal-950">Your coach says</h3>
+        <h3 className="flex flex-wrap items-center gap-3 text-xl font-semibold text-teal-950">
+          Your coach says
+          {feedback?.source === 'gemini' && (
+            <span className="rounded-full bg-teal-100 px-3 py-1 text-base font-medium text-teal-900">✨ AI coach</span>
+          )}
+        </h3>
         {feedback ? (
           <div className="mt-3 space-y-3 text-lg text-slate-800">
             <p>{feedback.summary}</p>
