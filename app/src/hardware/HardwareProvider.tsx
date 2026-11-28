@@ -1,12 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { NullDevice, SimulatedDevice, type BuzzPattern, type HardwareDevice, type HardwareMode, type HardwareStatus } from './device'
+import { useArduinoWearable, type ArduinoWearableState } from './useArduinoWearable'
 
 const MODE_KEY = 'handrehab:v1:sensor-mode'
 
 function readMode(): HardwareMode {
   try {
     const m = localStorage.getItem(MODE_KEY)
-    // The Arduino connection is not available yet, so it is never restored.
     return m === 'simulated' ? 'simulated' : 'none'
   } catch {
     return 'none'
@@ -25,6 +25,8 @@ export interface HardwareContextValue {
   buzzing: boolean
   /** Only the simulated sensor has a virtual squeeze. */
   setSqueeze?: (held: boolean) => void
+  /** Shared optional Web Serial wearable connection used by exercise and pinch flows. */
+  wearable: ArduinoWearableState
 }
 
 const HardwareContext = createContext<HardwareContextValue | null>(null)
@@ -32,6 +34,7 @@ const HardwareContext = createContext<HardwareContextValue | null>(null)
 export function HardwareProvider({ children }: { children: ReactNode }) {
   const [mode, setModeState] = useState<HardwareMode>(readMode)
   const [buzzing, setBuzzing] = useState(false)
+  const wearable = useArduinoWearable()
   const listeners = useRef(new Set<(raw: number) => void>())
   const deviceRef = useRef<HardwareDevice>(new NullDevice())
   const buzzTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -43,21 +46,32 @@ export function HardwareProvider({ children }: { children: ReactNode }) {
   }, [])
 
   useEffect(() => {
-    const device: HardwareDevice = mode === 'simulated' ? new SimulatedDevice(flash) : new NullDevice()
+    const device: HardwareDevice = mode === 'simulated' && wearable.status !== 'connected' ? new SimulatedDevice(flash) : new NullDevice()
     deviceRef.current = device
     device.start((raw) => listeners.current.forEach((l) => l(raw)))
     return () => {
       device.stop()
       if (deviceRef.current === device) deviceRef.current = new NullDevice()
     }
-  }, [mode, flash])
+  }, [mode, flash, wearable.status])
+
+  useEffect(() => {
+    if (wearable.status !== 'connected' || wearable.readingIsStale || !wearable.reading) return
+    const raw = wearable.reading.pressureRaw
+    listeners.current.forEach((listener) => listener(raw))
+  }, [wearable.reading, wearable.readingIsStale, wearable.status])
 
   useEffect(() => () => {
     if (buzzTimer.current) clearTimeout(buzzTimer.current)
   }, [])
 
   const setMode = useCallback((m: HardwareMode) => {
-    // "Connect Arduino" is coming soon, so it cannot be chosen yet.
+    if (m === 'arduino') {
+      setModeState('arduino')
+      void wearable.connect()
+      return
+    }
+    void wearable.disconnect()
     const next: HardwareMode = m === 'simulated' ? 'simulated' : 'none'
     try {
       localStorage.setItem(MODE_KEY, next)
@@ -65,7 +79,7 @@ export function HardwareProvider({ children }: { children: ReactNode }) {
       /* storage can be unavailable; the choice then lasts until the page reloads */
     }
     setModeState(next)
-  }, [])
+  }, [wearable.connect, wearable.disconnect])
 
   const subscribe = useCallback((listener: (raw: number) => void) => {
     listeners.current.add(listener)
@@ -80,16 +94,17 @@ export function HardwareProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<HardwareContextValue>(
     () => ({
-      status: mode === 'simulated' ? 'simulated' : 'none',
+      status: wearable.status === 'connected' ? 'connected' : mode === 'simulated' ? 'simulated' : 'none',
       mode,
       setMode,
       subscribe,
       buzz,
       pattern,
       buzzing,
+      wearable,
       ...(mode === 'simulated' ? { setSqueeze } : {}),
     }),
-    [mode, setMode, subscribe, buzz, pattern, buzzing, setSqueeze],
+    [mode, setMode, subscribe, buzz, pattern, buzzing, setSqueeze, wearable],
   )
 
   return <HardwareContext.Provider value={value}>{children}</HardwareContext.Provider>
@@ -101,7 +116,7 @@ export function useHardware(): HardwareContextValue {
   return ctx
 }
 
-/** The settings control: None / Simulated / Connect Arduino (coming soon). Also flashes 📳 on a buzz. */
+/** The settings control for no sensor, the simulator, or the optional Arduino wearable. */
 export function SensorControl() {
   const { mode, setMode, buzzing } = useHardware()
   return (
@@ -122,9 +137,7 @@ export function SensorControl() {
         >
           <option value="none">None</option>
           <option value="simulated">Simulated</option>
-          <option value="arduino" disabled>
-            Connect Arduino (coming soon)
-          </option>
+          <option value="arduino">Arduino USB</option>
         </select>
       </label>
     </div>

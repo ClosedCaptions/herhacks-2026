@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, useState } from 'react'
 import { DemoHand } from '../../coach/DemoHand'
 import { MAX_RAW } from '../../hardware/device'
 import { useHardware } from '../../hardware/HardwareProvider'
+import { ArduinoWearablePanel } from '../../hardware'
 import type { PinchResult } from '../../data/pinchSession'
 
 /**
@@ -258,10 +259,11 @@ export function Pinch({ onComplete, onExit }: PinchProps) {
   if (!connected && view.stage === 'setup') {
     return (
       <section className={card}>
+        <ArduinoWearablePanel wearable={hw.wearable} />
         <p className="text-base font-semibold uppercase tracking-[0.18em] text-teal-800">Pinch strength</p>
         <h2 className="mt-2 text-3xl font-semibold text-teal-950">Connect a sensor first</h2>
         <p className="mt-3 max-w-2xl text-xl text-slate-800">
-          This exercise reads a pressure sensor. Choose “Simulated” in the Sensor menu at the top of the page. Connecting a real Arduino is coming soon.
+          This exercise reads the optional handheld pinch sensor. Choose “Arduino USB” in the Sensor menu at the top of the page, or use “Simulated” for a software-only demo.
         </p>
         <div className="mt-6 flex flex-wrap items-center gap-6">
           <button type="button" className={`${bigBtn} bg-teal-800 hover:bg-teal-900`} onClick={() => hw.setMode('simulated')}>
@@ -277,6 +279,7 @@ export function Pinch({ onComplete, onExit }: PinchProps) {
   if (!connected) {
     return (
       <section className={card} role="alert">
+        <ArduinoWearablePanel wearable={hw.wearable} />
         <h2 className="text-3xl font-semibold text-teal-950">The sensor was disconnected</h2>
         <p className="mt-3 max-w-2xl text-xl text-slate-800">
           Your exercise is paused. Reconnect the sensor to carry on from where you were.
@@ -312,6 +315,7 @@ export function Pinch({ onComplete, onExit }: PinchProps) {
   if (view.stage === 'setup') {
     return (
       <section className={card}>
+        <ArduinoWearablePanel wearable={hw.wearable} />
         <p className="text-base font-semibold uppercase tracking-[0.18em] text-teal-800">Pinch strength</p>
         <h2 className="mt-2 text-3xl font-semibold text-teal-950">Get ready</h2>
         <ul className="mt-5 max-w-2xl space-y-4 text-2xl text-slate-900">
@@ -334,6 +338,7 @@ export function Pinch({ onComplete, onExit }: PinchProps) {
     const low = view.cal === 'low'
     return (
       <section className={card}>
+        <ArduinoWearablePanel wearable={hw.wearable} />
         <p className="text-base font-semibold uppercase tracking-[0.18em] text-teal-800">Step 1 of 2 · Find your maximum</p>
         <h2 className="mt-2 text-3xl font-semibold text-teal-950">
           Pinch as hard as is comfortable — not as hard as possible — and hold for 2 seconds.
@@ -379,6 +384,7 @@ export function Pinch({ onComplete, onExit }: PinchProps) {
 
   return (
     <section className={card}>
+      <ArduinoWearablePanel wearable={hw.wearable} />
       <div className="flex flex-wrap items-center justify-between gap-4">
         <p className="text-base font-semibold uppercase tracking-[0.18em] text-teal-800">Step 2 of 2 · Pinch strength</p>
         <p className="text-2xl font-bold text-teal-950">
