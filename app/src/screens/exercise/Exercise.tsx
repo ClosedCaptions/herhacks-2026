@@ -4,6 +4,7 @@ import { HoldTimer, PositionStabilizer, SequenceCounter, classifyHand, positionL
 import type { HandTrackingFrame, PositionClassification, TrackedHand } from '../../tracking'
 import type { TendonPosition } from '../../shared/types'
 import { SessionRecorder } from '../../data/sessionRecorder'
+import { DemoHand } from '../../coach/DemoHand'
 
 const POSITIONS: TendonPosition[] = ['STRAIGHT', 'HOOK', 'FULL_FIST', 'TABLETOP', 'STRAIGHT_FIST']
 const POSITION_INSTRUCTIONS: Record<TendonPosition, string> = {
@@ -121,6 +122,7 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
           </div>
         )}
       </div>
+      <DemoHand position={target} />
       <div className="grid gap-3 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-teal-900/5 md:grid-cols-[1.1fr_1fr_1.2fr]" aria-live="polite">
         <div>
           <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Target position</p>
