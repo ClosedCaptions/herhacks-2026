@@ -9,7 +9,6 @@ import type { TrackedHand } from './types'
 export interface HandTubesViewProps {
   hand: TrackedHand | null
   className?: string
-  onUseFallback?: () => void
   variant?: 'live' | 'reference' | 'ghost'
   ghostHand?: TrackedHand | null
   jointColors?: Partial<Record<number, string>>
@@ -233,7 +232,7 @@ function HandTubesModel({ hand, variant, jointColors, replayToken = 0, replayFro
   )
 }
 
-export function HandTubesView({ hand, className = '', onUseFallback, variant = 'live', ghostHand, jointColors, replayToken = 0, replayFrom, frameHand, onReplay }: HandTubesViewProps) {
+export function HandTubesView({ hand, className = '', variant = 'live', ghostHand, jointColors, replayToken = 0, replayFrom, frameHand, onReplay }: HandTubesViewProps) {
   const [resetKey, setResetKey] = useState(0)
   const isReference = variant === 'reference'
   return (
@@ -241,9 +240,8 @@ export function HandTubesView({ hand, className = '', onUseFallback, variant = '
       <header className="flex items-center justify-between gap-3 px-1 pb-3">
         <div><p className="text-xs font-bold uppercase tracking-[0.18em] text-teal-700">{isReference ? 'Target demonstration' : 'Motion map'}</p><p className="mt-1 text-base font-semibold text-teal-950">{isReference ? 'Reference hand' : 'Digital hand'}</p></div>
         <div className="flex items-center gap-2">
-          {onUseFallback && <button type="button" className="rounded-lg px-3 py-2 text-xs font-semibold text-teal-800 ring-1 ring-teal-700/25 hover:bg-teal-50" onClick={onUseFallback}>Use simple view</button>}
-          {onReplay && <button type="button" className="rounded-lg px-3 py-2 text-xs font-semibold text-teal-800 ring-1 ring-teal-700/25 hover:bg-teal-50" onClick={onReplay}>Replay</button>}
-          <button type="button" className="rounded-lg px-3 py-2 text-sm font-semibold text-teal-800 ring-1 ring-teal-700/25 hover:bg-teal-50" onClick={() => setResetKey((value) => value + 1)}>Reset view</button>
+          {onReplay && <button type="button" aria-label="Replay target hand" title="Replay target hand" className="grid h-8 w-8 place-items-center rounded-lg text-lg font-semibold text-teal-800 ring-1 ring-teal-700/25 hover:bg-teal-50" onClick={onReplay}>↻</button>}
+          <button type="button" aria-label="Reset hand view" title="Reset view" className="grid h-8 w-8 place-items-center rounded-lg text-lg font-semibold text-teal-800 ring-1 ring-teal-700/25 hover:bg-teal-50" onClick={() => setResetKey((value) => value + 1)}>↺</button>
         </div>
       </header>
       <div className="relative aspect-video overflow-hidden rounded-2xl bg-[#102f33] ring-1 ring-teal-900/15">

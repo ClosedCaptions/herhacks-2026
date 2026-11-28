@@ -12,19 +12,15 @@ const MODEL_URL = '/models/hand-posable.glb'
 const MODEL_HEIGHT = 1.72
 const MOTION_SMOOTHING = 0.24
 
-export type RiggedHandVariant = 'live' | 'reference' | 'ghost'
+export type RiggedHandVariant = 'live' | 'reference'
 
 export interface RiggedHandViewProps {
   hand: TrackedHand | null
   variant?: RiggedHandVariant
-  ghostHand?: TrackedHand | null
-  jointColors?: Partial<Record<number, string>>
   replayToken?: number
   replayFrom?: TrackedHand | null
   onReplay?: () => void
-  onUseFallback?: () => void
-  onLoad?: () => void
-  onError?: () => void
+  onError?: (error?: Error) => void
 }
 
 export const RIG_BONE_MAP = [
@@ -70,7 +66,7 @@ function blendPoints(from: THREE.Vector3[], to: THREE.Vector3[], progress: numbe
 interface RigState {
   scene: THREE.Object3D
   root: THREE.Bone
-  bones: { bone: THREE.Bone; start: number; end: number; restChildDirection: THREE.Vector3 }[]
+  bones: { bone: THREE.Bone; start: number; end: number; restChildDirection: THREE.Vector3; restWorldQuaternion: THREE.Quaternion }[]
   restRootQuaternion: THREE.Quaternion
   restBasis: THREE.Quaternion
   scale: number
@@ -93,8 +89,11 @@ function prepareRig(gltf: GLTF): RigState {
   const bones = RIG_BONE_MAP.map(({ name, start, end }) => {
     const bone = findBone(name)
     const child = bone.children.find((candidate): candidate is THREE.Bone => candidate instanceof THREE.Bone)
-    if (!child) throw new Error(`Rigged hand model is missing child for ${name}`)
-    return { bone, start, end, restChildDirection: child.position.clone().normalize() }
+    // Distal phalanges are terminal bones in this GLB. Their mesh endpoint is
+    // driven by the bone itself, so use the rig's canonical +Y axis when no
+    // child bone exists instead of rejecting an otherwise valid model.
+    const restChildDirection = child?.position.clone().normalize() ?? new THREE.Vector3(0, 1, 0)
+    return { bone, start, end, restChildDirection, restWorldQuaternion: bone.getWorldQuaternion(new THREE.Quaternion()) }
   })
 
   const restRoot = root.getWorldPosition(new THREE.Vector3())
@@ -128,11 +127,16 @@ function updateRig(rig: RigState, group: THREE.Group, hand: TrackedHand, variant
 
   rig.root.quaternion.slerp(rig.restRootQuaternion, MOTION_SMOOTHING)
   group.updateMatrixWorld(true)
-  for (const { bone, start, end, restChildDirection } of rig.bones) {
+  const groupWorldQuaternion = group.getWorldQuaternion(new THREE.Quaternion())
+  for (const { bone, start, end, restChildDirection, restWorldQuaternion } of rig.bones) {
     const parentQuaternion = bone.parent?.getWorldQuaternion(new THREE.Quaternion()) ?? new THREE.Quaternion()
-    const targetDirection = points[end].clone().sub(points[start]).normalize().applyQuaternion(parentQuaternion.invert())
-    const desired = new THREE.Quaternion().setFromUnitVectors(restChildDirection, targetDirection)
-    bone.quaternion.slerp(desired, MOTION_SMOOTHING)
+    const currentRestWorldQuaternion = groupWorldQuaternion.clone().multiply(restWorldQuaternion)
+    const restAxisWorld = restChildDirection.clone().applyQuaternion(currentRestWorldQuaternion).normalize()
+    const targetDirectionWorld = points[end].clone().sub(points[start]).normalize()
+    const deltaWorld = new THREE.Quaternion().setFromUnitVectors(restAxisWorld, targetDirectionWorld)
+    const desiredWorld = deltaWorld.multiply(currentRestWorldQuaternion)
+    const desiredLocal = parentQuaternion.invert().multiply(desiredWorld)
+    bone.quaternion.slerp(desiredLocal, MOTION_SMOOTHING)
     group.updateMatrixWorld(true)
   }
 
@@ -146,11 +150,6 @@ function updateRig(rig: RigState, group: THREE.Group, hand: TrackedHand, variant
       material.roughness = 0.72
       material.transparent = false
       material.opacity = 1
-    } else if (variant === 'ghost') {
-      material.color.set('#55c9bd')
-      material.transparent = true
-      material.opacity = 0.2
-      material.depthWrite = false
     } else {
       material.color.set('#197f79')
       material.roughness = 0.72
@@ -184,14 +183,11 @@ function RiggedHandModel({ hand, variant, replayToken = 0, replayFrom }: { hand:
 interface RiggedCanvasProps {
   hand: TrackedHand | null
   variant: RiggedHandVariant
-  ghostHand?: TrackedHand | null
   replayToken?: number
   replayFrom?: TrackedHand | null
-  onLoad?: () => void
 }
 
-function RiggedCanvas({ hand, variant, ghostHand, replayToken, replayFrom, onLoad }: RiggedCanvasProps) {
-  useEffect(() => { onLoad?.() }, [onLoad])
+function RiggedCanvas({ hand, variant, replayToken, replayFrom }: RiggedCanvasProps) {
   return (
     <Canvas dpr={[1, 2]}>
       <PerspectiveCamera makeDefault position={[0, 0.02, 4.1]} fov={32} />
@@ -201,51 +197,49 @@ function RiggedCanvas({ hand, variant, ghostHand, replayToken, replayFrom, onLoa
       <directionalLight position={[-3, 1.5, -2]} intensity={1.1} color="#72d7c7" />
       <Grid position={[0, -1.08, 0]} args={[5, 5]} cellSize={0.25} cellThickness={0.4} cellColor="#2b5e60" sectionSize={1} sectionThickness={0.85} sectionColor="#4b8580" fadeDistance={4.5} fadeStrength={1.25} infiniteGrid />
       {hand && <RiggedHandModel hand={hand} variant={variant} replayToken={replayToken} replayFrom={replayFrom} />}
-      {variant === 'live' && ghostHand && <RiggedHandModel hand={ghostHand} variant="ghost" />}
       <OrbitControls enablePan={false} enableDamping dampingFactor={0.08} minDistance={2.6} maxDistance={6.5} target={[0, 0.04, 0]} />
     </Canvas>
   )
 }
 
-class RiggedErrorBoundary extends Component<{ onError?: () => void; children: ReactNode }, { hasError: boolean }> {
-  state = { hasError: false }
+class RiggedErrorBoundary extends Component<{ onError?: (error?: Error) => void; children: ReactNode }, { hasError: boolean; message?: string }> {
+  state: { hasError: boolean; message?: string } = { hasError: false }
 
-  static getDerivedStateFromError(): { hasError: boolean } {
-    return { hasError: true }
+  static getDerivedStateFromError(error: Error): { hasError: boolean; message: string } {
+    return { hasError: true, message: error.message }
   }
 
-  componentDidCatch(_error: Error, _info: ErrorInfo): void {
-    this.props.onError?.()
+  componentDidCatch(error: Error, _info: ErrorInfo): void {
+    this.props.onError?.(error)
   }
 
   render() {
-    if (this.state.hasError) return <div className="absolute inset-0 grid place-items-center p-5 text-center text-sm text-teal-100">The anatomical model could not be loaded. Use the simple view to continue.</div>
+    if (this.state.hasError) return <div className="absolute inset-0 grid place-items-center p-5 text-center text-sm text-teal-100"><span><strong>Switching to simple view</strong><br />{this.state.message || 'The anatomical model could not be loaded.'}</span></div>
     return this.props.children
   }
 }
 
-export function RiggedHandView({ hand, variant = 'live', ghostHand, replayToken = 0, replayFrom, onReplay, onUseFallback, onLoad, onError }: RiggedHandViewProps) {
+export function RiggedHandView({ hand, variant = 'live', replayToken = 0, replayFrom, onReplay, onError }: RiggedHandViewProps) {
   const [resetKey, setResetKey] = useState(0)
   const title = variant === 'reference' ? 'Reference hand' : 'Anatomical hand'
   return (
     <section className="flex h-full flex-col rounded-3xl bg-white p-4 shadow-sm ring-1 ring-teal-900/5 sm:p-5" aria-label={`${title} 3D visualization`}>
       <header className="flex items-center justify-between gap-3 px-1 pb-3">
         <div><p className="text-xs font-bold uppercase tracking-[0.18em] text-teal-700">{variant === 'reference' ? 'Target demonstration' : 'Rigged model'}</p><p className="mt-1 text-base font-semibold text-teal-950">{title}</p></div>
-        <div className="flex items-center gap-2">
-          {onUseFallback && <button type="button" className="rounded-lg px-3 py-2 text-xs font-semibold text-teal-800 ring-1 ring-teal-700/25 hover:bg-teal-50" onClick={onUseFallback}>Use simple view</button>}
-          {onReplay && <button type="button" className="rounded-lg px-3 py-2 text-xs font-semibold text-teal-800 ring-1 ring-teal-700/25 hover:bg-teal-50" onClick={onReplay}>Replay</button>}
-          <button type="button" className="rounded-lg px-3 py-2 text-sm font-semibold text-teal-800 ring-1 ring-teal-700/25 hover:bg-teal-50" onClick={() => setResetKey((value) => value + 1)}>Reset view</button>
+        <div className="flex items-center gap-1.5">
+          {onReplay && <button type="button" aria-label="Replay target hand" title="Replay target hand" className="grid h-8 w-8 place-items-center rounded-lg text-lg font-semibold text-teal-800 ring-1 ring-teal-700/25 hover:bg-teal-50" onClick={onReplay}>↻</button>}
+          <button type="button" aria-label="Reset hand view" title="Reset view" className="grid h-8 w-8 place-items-center rounded-lg text-lg font-semibold text-teal-800 ring-1 ring-teal-700/25 hover:bg-teal-50" onClick={() => setResetKey((value) => value + 1)}>↺</button>
         </div>
       </header>
       <div className="relative aspect-video overflow-hidden rounded-2xl bg-[#102f33] ring-1 ring-teal-900/15">
         <RiggedErrorBoundary onError={onError}>
           <Suspense fallback={<div className="absolute inset-0 grid place-items-center text-sm text-teal-100">Loading anatomical hand…</div>}>
-            <RiggedCanvas key={resetKey} hand={hand} variant={variant} ghostHand={ghostHand} replayToken={replayToken} replayFrom={replayFrom} onLoad={onLoad} />
+            <RiggedCanvas key={resetKey} hand={hand} variant={variant} replayToken={replayToken} replayFrom={replayFrom} />
           </Suspense>
         </RiggedErrorBoundary>
         {!hand && <div className="pointer-events-none absolute inset-x-0 bottom-4 text-center text-sm text-teal-100/80">Tracking paused — place one hand in the webcam view.</div>}
       </div>
-      <p className="px-1 pt-2 text-xs text-slate-500">{variant === 'reference' ? 'Prebuilt anatomy · Follow the demonstrated position' : 'Prebuilt anatomy · Live bone articulation'}</p>
+      <p className="px-1 pt-2 text-xs text-slate-500">{variant === 'reference' ? 'Prebuilt anatomy · Follow the demonstrated position' : 'Prebuilt anatomy · Live articulated hand'}</p>
     </section>
   )
 }

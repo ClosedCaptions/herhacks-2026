@@ -61,13 +61,11 @@ function App() {
           </nav>
         </div>
       </header>
-      <main className="mx-auto max-w-6xl px-6 py-12">
-        <div className="mb-10 max-w-2xl">
+      <main className={`mx-auto max-w-6xl px-6 ${screen === 'exercise' ? 'py-6' : 'py-12'}`}>
+        {screen !== 'exercise' && <div className="mb-10 max-w-2xl">
           <p className="text-sm font-semibold uppercase tracking-[0.2em] text-orange-600">HandRehab</p>
-          <h1 className="mt-3 text-4xl font-semibold tracking-tight text-teal-950 sm:text-5xl">
-            Build a steady, comfortable practice.
-          </h1>
-        </div>
+          <h1 className="mt-3 text-4xl font-semibold tracking-tight text-teal-950 sm:text-5xl">Build a steady, comfortable practice.</h1>
+        </div>}
         {screen === 'dashboard' && <Dashboard onStartSession={startSession} />}
         {screen === 'pre-checkin' && <CheckIn title="Before you begin" onSubmit={submitPreCheckIn} />}
         {screen === 'exercise' && <Exercise onComplete={finishExercise} onExit={() => setScreen('dashboard')} />}

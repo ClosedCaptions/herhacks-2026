@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState } from 'react'
-import { Hand3DView, HandTrackingPreview, HandTubesView, RiggedHandView } from '../../tracking'
+import { useCallback, useMemo, useRef, useState } from 'react'
+import { HandTrackingPreview, HandTubesView, RiggedHandView } from '../../tracking'
 import { HoldTimer, PositionStabilizer, SequenceCounter, classifyHand, createReferenceHand, positionLabel } from '../../tracking'
 import type { HandTrackingFrame, Handedness, PositionClassification, TrackedHand } from '../../tracking'
 import type { TendonPosition } from '../../shared/types'
@@ -31,9 +31,8 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
   const [completedSequences, setCompletedSequences] = useState(0)
   const [paused, setPaused] = useState(false)
   const [handedness, setHandedness] = useState<Handedness>('Right')
-  const [ghostMode, setGhostMode] = useState(false)
   const [replayToken, setReplayToken] = useState(0)
-  const [renderer, setRenderer] = useState<'rigged' | 'tubes' | 'landmarks'>('rigged')
+  const [renderer, setRenderer] = useState<'rigged' | 'tubes'>('rigged')
   const stabilizer = useRef(new PositionStabilizer(4))
   const holdTimer = useRef(new HoldTimer(holdDurationMs))
   const sequence = useRef(new SequenceCounter(POSITIONS))
@@ -41,6 +40,10 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
   const target = POSITIONS[targetIndex]
   const referenceHand = useMemo(() => createReferenceHand(target, handedness), [target, handedness])
   const replayFrom = useMemo(() => createReferenceHand('STRAIGHT', handedness), [handedness])
+  const handleRendererError = useCallback((error?: Error) => {
+    console.warn('[HandRehab] Anatomical GLB renderer failed; switching to simple view.', error?.message ?? 'Unknown GLB error')
+    setRenderer('tubes')
+  }, [])
 
   const handleFrame = (frame: HandTrackingFrame) => {
     setHandsDetected(frame.hands.length)
@@ -90,71 +93,48 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
   const holdLabel = `${Math.round(holdProgress * holdDurationMs / 1000 * 10) / 10}s / ${holdDurationMs / 1000}s`
 
   return (
-    <section className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <section className="space-y-4">
+      <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-xs font-bold uppercase tracking-[0.18em] text-teal-700">Guided hand exercise · {handedness} hand</p>
+          <div className="flex flex-wrap items-center gap-2 text-xs font-bold uppercase tracking-[0.18em] text-teal-700">
+            <span>Guided exercise</span><span className="text-teal-900/25">·</span><span>{handedness} hand</span><span className="rounded-full bg-teal-100 px-2 py-1 tracking-normal">Exercise {targetIndex + 1} of 5</span>
+          </div>
           <h2 className="mt-1 text-2xl font-semibold tracking-tight text-teal-950">{positionLabel(target)}</h2>
           <p className="mt-1 text-sm text-slate-600">{POSITION_INSTRUCTIONS[target]}</p>
         </div>
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <div className="flex items-center gap-3 rounded-xl bg-teal-50 px-3 py-2 text-teal-900"><span><span className="block text-[10px] font-bold uppercase tracking-[0.12em] text-teal-700">Form score</span><strong className="text-lg leading-none">{analysis ? `${analysis.score}%` : '—'}</strong></span><span className="h-7 w-px bg-teal-700/15" /><span><span className="block text-[10px] font-bold uppercase tracking-[0.12em] text-teal-700">Hold</span><strong className="text-lg leading-none">{holdLabel}</strong></span></div>
-          <label className="flex items-center gap-2 rounded-xl bg-white px-3 py-2 text-xs font-semibold text-teal-900 ring-1 ring-teal-700/20"><input type="checkbox" checked={ghostMode} onChange={(event) => setGhostMode(event.target.checked)} /> Ghost guide</label>
-          <button type="button" className="rounded-xl bg-white px-3 py-2 text-sm font-semibold text-teal-900 ring-1 ring-teal-700/30 hover:bg-teal-50" onClick={togglePause}>
-            {paused ? 'Resume' : 'Pause'}
-          </button>
+        <div className="flex items-center gap-2">
+          <button type="button" className="rounded-xl bg-white px-3 py-2 text-sm font-semibold text-teal-900 ring-1 ring-teal-700/30 hover:bg-teal-50" onClick={togglePause}>{paused ? 'Resume' : 'Pause'}</button>
           <button type="button" className="rounded-xl bg-white px-3 py-2 text-sm font-semibold text-teal-900 ring-1 ring-teal-700/30 hover:bg-teal-50" onClick={onExit}>Exit</button>
+        </div>
+      </header>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-white px-4 py-3 shadow-sm ring-1 ring-teal-900/5">
+        <div><p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-500">Visualization</p><p className="mt-1 text-sm font-semibold text-teal-950">Choose how to view movement</p></div>
+        <div className="flex rounded-xl bg-teal-50 p-1" role="group" aria-label="Visualization mode">
+          <button type="button" className={`rounded-lg px-3 py-2 text-sm font-semibold ${renderer === 'rigged' ? 'bg-teal-800 text-white shadow-sm' : 'text-teal-800 hover:bg-white'}`} onClick={() => setRenderer('rigged')}>Anatomical</button>
+          <button type="button" className={`rounded-lg px-3 py-2 text-sm font-semibold ${renderer === 'tubes' ? 'bg-teal-800 text-white shadow-sm' : 'text-teal-800 hover:bg-white'}`} onClick={() => setRenderer('tubes')}>Simple</button>
         </div>
       </div>
 
-      <div className="grid items-stretch gap-3 xl:grid-cols-3">
+      <div className="grid items-stretch gap-4 xl:grid-cols-3">
         <HandTrackingPreview autoStart onFrame={handleFrame} jointColors={analysis?.jointColors} />
-        {renderer === 'rigged' ? (
-          <RiggedHandView hand={trackedHand} ghostHand={ghostMode ? referenceHand : null} variant="live" onUseFallback={() => setRenderer('tubes')} onError={() => setRenderer('tubes')} />
-        ) : renderer === 'tubes' ? (
-          <HandTubesView hand={trackedHand} ghostHand={ghostMode ? referenceHand : null} jointColors={analysis?.jointColors} onUseFallback={() => setRenderer('landmarks')} />
-        ) : (
-          <div className="space-y-2">
-            <Hand3DView hand={trackedHand} />
-            <button
-              type="button"
-              className="rounded-lg px-3 py-2 text-xs font-semibold text-teal-800 ring-1 ring-teal-700/25 hover:bg-teal-50"
-              onClick={() => setRenderer('tubes')}
-            >
-              Return to digital hand
-            </button>
-          </div>
-        )}
-        {renderer === 'rigged' ? (
-          <RiggedHandView hand={referenceHand} variant="reference" replayToken={replayToken} replayFrom={replayFrom} onReplay={() => setReplayToken((value) => value + 1)} onUseFallback={() => setRenderer('tubes')} onError={() => setRenderer('tubes')} />
-        ) : (
-          <HandTubesView hand={referenceHand} variant="reference" replayToken={replayToken} replayFrom={replayFrom} onReplay={() => setReplayToken((value) => value + 1)} />
-        )}
+        {renderer === 'rigged' ? <RiggedHandView hand={trackedHand} variant="live" onError={handleRendererError} /> : <HandTubesView hand={trackedHand} jointColors={analysis?.jointColors} />}
+        {renderer === 'rigged' ? <RiggedHandView hand={referenceHand} variant="reference" replayToken={replayToken} replayFrom={replayFrom} onReplay={() => setReplayToken((value) => value + 1)} onError={handleRendererError} /> : <HandTubesView hand={referenceHand} variant="reference" replayToken={replayToken} replayFrom={replayFrom} onReplay={() => setReplayToken((value) => value + 1)} />}
       </div>
-      <div className="grid gap-3 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-teal-900/5 md:grid-cols-[1.1fr_1fr_1.2fr]" aria-live="polite">
-        <div>
-          <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Target position</p>
-          <p className="mt-1 text-lg font-semibold text-teal-950">{positionLabel(target)}</p>
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {POSITIONS.map((position, index) => <span key={position} className={`rounded-full px-2 py-1 text-[11px] font-semibold ${index === targetIndex ? 'bg-teal-800 text-white' : 'bg-teal-50 text-teal-800'}`}>{index + 1}. {position.replace('_', ' ')}</span>)}
-          </div>
-        </div>
-        <div>
-          <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">Live form</p>
-          <p className="mt-1 text-sm font-semibold text-teal-950">{detectedLabel}</p>
-          <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-teal-600 transition-[width]" style={{ width: `${holdProgress * 100}%` }} /></div>
-          <p className="mt-1 text-xs text-slate-500">{Math.round(holdProgress * holdDurationMs / 1000 * 10) / 10}s / {holdDurationMs / 1000}s hold · {analysis ? `${analysis.score}% prototype score` : 'No score yet'}</p>
-        </div>
-        <div>
-          <div className="flex items-center gap-2"><span className={`h-2.5 w-2.5 rounded-full ${trackingColour}`} /><p className="text-sm font-semibold text-teal-950">{trackingLabel}</p></div>
-          <ul className="mt-2 space-y-1 text-xs text-slate-600">{feedback.map((item) => <li key={item}>• {item}</li>)}</ul>
-          <p className="mt-2 text-[11px] text-slate-400">Repetitions {repetitions} · Position holds {positionHolds} · Sequence {Math.min(completedSequences + 1, targetSequences)} / {targetSequences}</p>
-        </div>
+
+      <div className="grid gap-4 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-teal-900/5 lg:grid-cols-[0.7fr_1.25fr_1.6fr]" aria-live="polite">
+        <div className="rounded-xl bg-teal-50 p-4"><p className="text-xs font-bold uppercase tracking-[0.16em] text-teal-700">Form score</p><p className="mt-1 text-4xl font-semibold tracking-tight text-teal-950">{analysis ? `${analysis.score}%` : '—'}</p><p className="mt-1 text-xs text-slate-500">Prototype guidance score</p></div>
+        <div className="p-1"><div className="flex items-center justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-500">Hold progress</p><p className="mt-1 text-lg font-semibold text-teal-950">{holdLabel}</p></div><span className="text-sm font-semibold text-teal-800">{detectedLabel}</span></div><div className="mt-3 h-3 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-teal-600 transition-[width]" style={{ width: `${holdProgress * 100}%` }} /></div><p className="mt-2 text-xs text-slate-500">Hold only advances while the target position is stable and tracking is active.</p></div>
+        <div className="border-t border-teal-900/10 pt-3 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-1"><div className="flex items-center gap-2"><span className={`h-2.5 w-2.5 rounded-full ${trackingColour}`} /><p className="font-semibold text-teal-950">{trackingLabel}</p></div><ul className="mt-2 space-y-1 text-sm text-slate-600">{feedback.map((item) => <li key={item}>• {item}</li>)}</ul><p className="mt-3 text-xs text-slate-500">Repetitions {repetitions} · Position holds {positionHolds} · Sequence {Math.min(completedSequences + 1, targetSequences)} / {targetSequences}</p></div>
       </div>
+
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-white px-4 py-3 shadow-sm ring-1 ring-teal-900/5">
-        <p className="text-xs text-slate-500">Prototype movement guidance — not a clinical measurement. Stop if you feel pain.</p>
+        <div className="flex flex-wrap gap-1.5" aria-label="Exercise progress">
+          {POSITIONS.map((position, index) => <span key={position} className={`rounded-full px-2.5 py-1.5 text-xs font-semibold ${index === targetIndex ? 'bg-teal-800 text-white' : index < targetIndex ? 'bg-teal-100 text-teal-800' : 'bg-slate-100 text-slate-500'}`}>{index + 1}. {position.replace('_', ' ')}</span>)}
+        </div>
         <button type="button" className="rounded-xl bg-teal-800 px-4 py-2.5 text-sm font-bold text-white hover:bg-teal-900" onClick={onComplete}>Finish exercise</button>
       </div>
+      <p className="text-center text-xs text-slate-500">Prototype movement guidance — not a clinical measurement. Stop if you feel pain.</p>
     </section>
   )
 }
