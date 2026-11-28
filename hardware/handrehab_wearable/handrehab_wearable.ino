@@ -1,10 +1,10 @@
 /*
  * HandRehab wearable firmware
  *
- * Arduino IDE / ESP32 sketch for the intended hackathon prototype:
- *   - FSR/pinch sensor on ADC GPIO 36
- *   - MPU6050 on I2C (SDA 21, SCL 22, address 0x68)
- *   - feedback LED on GPIO 2
+ * Arduino IDE / Arduino UNO sketch for the intended hackathon prototype:
+ *   - FSR/pinch sensor on A0
+ *   - MPU6050 on I2C (SDA A4, SCL A5, address 0x68)
+ *   - feedback LED on the UNO built-in LED, pin 13
  *
  * Serial protocol: 115200 baud, newline-delimited JSON at 20 Hz.
  * The browser sends ASCII '1' to turn the feedback LED on and '0' to turn it off.
@@ -15,18 +15,17 @@
  */
 
 #include <Wire.h>
+#include <math.h>
 
 constexpr uint32_t SERIAL_BAUD = 115200;
 constexpr uint32_t SAMPLE_INTERVAL_MS = 50;  // 20 Hz
 
-constexpr int PRESSURE_PIN = 36;             // ESP32 ADC1_CH0 / VP
-constexpr int LED_PIN = 2;                   // external feedback LED
+constexpr int PRESSURE_PIN = A0;
+constexpr int LED_PIN = LED_BUILTIN;          // change to your external LED pin if needed
 constexpr bool LED_ACTIVE_HIGH = true;
 
-constexpr int I2C_SDA_PIN = 21;
-constexpr int I2C_SCL_PIN = 22;
 constexpr uint8_t MPU6050_ADDRESS = 0x68;
-constexpr float ADC_MAX = 4095.0f;           // 12-bit ESP32 ADC
+constexpr float ADC_MAX = 1023.0f;            // 10-bit Arduino UNO ADC
 
 uint32_t lastSampleAt = 0;
 bool ledOn = false;
@@ -136,8 +135,7 @@ void setup() {
   pinMode(LED_PIN, OUTPUT);
   setFeedbackLed(false);
 
-  analogReadResolution(12);
-  Wire.begin(I2C_SDA_PIN, I2C_SCL_PIN);
+  Wire.begin(); // UNO: SDA = A4, SCL = A5
   mpuReady = initializeMpu6050();
 }
 

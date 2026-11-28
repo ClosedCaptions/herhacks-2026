@@ -58,7 +58,8 @@ export function HardwareProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (wearable.status !== 'connected' || wearable.readingIsStale || !wearable.reading) return
     // The provider's existing pinch exercise expects the normalized 0–1023
-    // scale, while the ESP32 prototype reports a 0–4095 ADC value.
+    // scale. The final JSON protocol supplies a percentage regardless of the
+    // board's native ADC resolution.
     const raw = Math.round((wearable.reading.pressurePercent / 100) * MAX_RAW)
     listeners.current.forEach((listener) => listener(raw))
   }, [wearable.reading, wearable.readingIsStale, wearable.status])

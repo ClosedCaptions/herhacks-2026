@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 export const ARDUINO_BAUD_RATE = 115200
-export const ARDUINO_ADC_RAW_MAX = 4095
+// Arduino UNO analogRead() returns a 10-bit value from 0 to 1023.
+// The final JSON protocol carries pressurePercent, so this fallback is only
+// for older UNO sketches that emit one raw pressure number per line.
+export const ARDUINO_ADC_RAW_MAX = 1023
 const READING_STALE_AFTER_MS = 1500
 
 export interface ArduinoReading {
@@ -68,7 +71,7 @@ export function isArduinoReading(value: unknown): value is ArduinoReading {
 
 /**
  * Accept the documented JSON protocol and the current pressure-only prototype
- * firmware, which emits one ESP32 ADC integer per line (for example `437\n`).
+ * firmware, which emits one Arduino UNO ADC integer per line (for example `437\n`).
  */
 export function parseArduinoLine(line: string, receivedAt = Date.now()): ArduinoReading | null {
   const trimmed = line.trim()
