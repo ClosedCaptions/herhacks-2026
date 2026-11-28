@@ -187,10 +187,12 @@ export interface DemoHandProps {
   position?: TendonPosition
   /** Or a custom pose: bend angles in degrees plus a title and tip. */
   custom?: { name: string; fingers: Record<'index' | 'middle' | 'ring' | 'little', Angles>; thumb?: ThumbPoseT; tip: string; /** 0-1: how far the thumb has moved to touch the index fingertip. */ thumbTouch?: number }
+  /** A still picture: no rotating, spinning or view buttons. Optional camera position for the picture. */
+  fixed?: boolean | { cam: Vec }
   className?: string
 }
 
-export function DemoHand({ position, custom, className = '' }: DemoHandProps) {
+export function DemoHand({ position, custom, fixed, className = '' }: DemoHandProps) {
   const [thresholds, setThresholds] = useState<Thresholds>(DEFAULT_THRESHOLDS)
   const [view, setView] = useState<keyof typeof VIEWS>('front')
   const [spin, setSpin] = useState(false)
@@ -237,6 +239,7 @@ export function DemoHand({ position, custom, className = '' }: DemoHandProps) {
           <p className="mt-1 text-lg font-semibold text-teal-950">Copy this: {title}</p>
           <p className="mt-1 max-w-md text-sm text-slate-700">{tip}</p>
         </div>
+        {!fixed && (
         <div className="flex flex-wrap gap-2" role="group" aria-label="Demo hand view">
           {Object.entries(VIEWS).map(([key, v]) => (
             <button key={key} type="button" aria-pressed={view === key} className={chip(view === key)} onClick={() => setView(key)}>
@@ -247,18 +250,19 @@ export function DemoHand({ position, custom, className = '' }: DemoHandProps) {
             {spin ? 'Stop spinning' : 'Spin'}
           </button>
         </div>
+        )}
       </div>
-      <div className="mt-3 h-72 overflow-hidden rounded-2xl bg-gradient-to-b from-teal-50 to-teal-100/60" role="img" aria-label={`3D model of a hand in the ${title} position. Drag to rotate.`}>
+      <div className="mt-3 h-72 overflow-hidden rounded-2xl bg-gradient-to-b from-teal-50 to-teal-100/60" role="img" aria-label={`3D model of a hand in the ${title} position. ${fixed ? '' : 'Drag to rotate.'}`}>
         <Canvas key={view} dpr={[1, 2]}>
-          <PerspectiveCamera makeDefault position={VIEWS[view].cam} fov={38} />
+          <PerspectiveCamera makeDefault position={typeof fixed === 'object' ? fixed.cam : VIEWS[view].cam} fov={38} />
           <ambientLight intensity={0.9} />
           <directionalLight position={[3, 4, 5]} intensity={1.4} />
           <directionalLight position={[-3, 2, -4]} intensity={0.6} />
           <HandModel fingers={fingers} thumb={thumb} />
-          <OrbitControls enablePan={false} enableDamping dampingFactor={0.08} minDistance={2.4} maxDistance={7} target={[0, 0.9, 0.3]} autoRotate={spin} autoRotateSpeed={3} />
+          <OrbitControls enabled={!fixed} enablePan={false} enableDamping dampingFactor={0.08} minDistance={2.4} maxDistance={7} target={[0, 0.9, 0.3]} autoRotate={spin} autoRotateSpeed={3} />
         </Canvas>
       </div>
-      <p className="px-1 pt-2 text-xs text-slate-600">Drag to rotate · Scroll or pinch to zoom · Use the buttons for a quick view</p>
+      {!fixed && <p className="px-1 pt-2 text-xs text-slate-600">Drag to rotate · Scroll or pinch to zoom · Use the buttons for a quick view</p>}
     </section>
   )
 }
