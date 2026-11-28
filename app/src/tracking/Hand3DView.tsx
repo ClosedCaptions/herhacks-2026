@@ -1,4 +1,5 @@
 import { Canvas, useFrame } from '@react-three/fiber'
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { Grid, OrbitControls, PerspectiveCamera } from '@react-three/drei'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
@@ -15,12 +16,12 @@ export interface Hand3DViewProps {
   replayToken?: number
   replayFrom?: TrackedHand | null
   onReplay?: () => void
+  fitKey?: string | number
 }
 
 const TARGET_HAND_HEIGHT = 1.58
 const DEFAULT_SCALE = 6
 const LANDMARK_SMOOTHING = 0.24
-const FRAME_SMOOTHING = 0.1
 const JOINT_INDICES = new Set([5, 9, 13, 17])
 const PALM_CONNECTIONS = new Set(['0-5', '5-9', '9-13', '13-17'])
 const WORLD_UP = new THREE.Vector3(0, 1, 0)
@@ -56,7 +57,10 @@ function getSceneFrame(hand: TrackedHand): SceneFrame {
   const min = points.reduce((value, point) => value.min(point), points[0].clone())
   const max = points.reduce((value, point) => value.max(point), points[0].clone())
   const size = max.clone().sub(min)
-  const framingHeight = Math.max(size.y, size.x * 0.88, size.z * 0.9, 0.05)
+  // Leave a fixed margin around the posed geometry. The frame is calculated
+  // once per hand/pose, not continuously, so live tracking cannot auto-zoom
+  // or shift the hand as fingers move.
+  const framingHeight = Math.max(size.y, size.x * 0.88, size.z * 0.9, 0.05) * 1.2
   return {
     scale: clamp(TARGET_HAND_HEIGHT / framingHeight, 3.5, 14),
     center: min.add(max).multiplyScalar(0.5),
@@ -89,7 +93,9 @@ function setPalmTransform(mesh: THREE.Mesh, points: THREE.Vector3[]): void {
   if (width < 0.01 || length < 0.01) return
 
   const xAxis = across.normalize()
-  const yAxis = forward.sub(xAxis.clone().multiplyScalar(forward.dot(xAxis))).normalize()
+  const yAxis = forward.sub(xAxis.clone().multiplyScalar(forward.dot(xAxis)))
+  if (yAxis.lengthSq() < 0.0001) return
+  yAxis.normalize()
   const zAxis = xAxis.clone().cross(yAxis).normalize()
   const basis = new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis)
   const palmCenter = [wrist, index, middle, ring, little]
@@ -98,10 +104,13 @@ function setPalmTransform(mesh: THREE.Mesh, points: THREE.Vector3[]): void {
 
   mesh.position.copy(palmCenter)
   mesh.quaternion.setFromRotationMatrix(basis)
-  mesh.scale.set(width * 0.62, length * 0.7, clamp(width * 0.22, 0.16, 0.3))
+  // A flattened rounded box reads as a palm; unlike the previous sphere it
+  // does not balloon around curled fingertips. Its size is derived only from
+  // the wrist and MCP knuckles, so finger flexion cannot resize the palm.
+  mesh.scale.set(width * 0.92, length * 1.12, clamp(width * 0.2, 0.14, 0.28))
 }
 
-function HandModel({ hand, variant, jointColors, replayToken = 0, replayFrom }: { hand: TrackedHand; variant: 'live' | 'reference' | 'ghost'; jointColors?: Partial<Record<number, string>>; replayToken?: number; replayFrom?: TrackedHand | null }) {
+function HandModel({ hand, variant, jointColors, replayToken = 0, replayFrom, fitKey }: { hand: TrackedHand; variant: 'live' | 'reference' | 'ghost'; jointColors?: Partial<Record<number, string>>; replayToken?: number; replayFrom?: TrackedHand | null; fitKey?: string | number }) {
   const joints = useRef<(THREE.Mesh | null)[]>([])
   const bones = useRef<(THREE.Mesh | null)[]>([])
   const palm = useRef<THREE.Mesh>(null)
@@ -111,9 +120,13 @@ function HandModel({ hand, variant, jointColors, replayToken = 0, replayFrom }: 
   const hasFrame = useRef(false)
   const targets = useMemo(() => Array.from({ length: 21 }, () => new THREE.Vector3()), [])
   const capsuleGeometries = useMemo(() => HAND_CONNECTIONS.map(() => new THREE.CapsuleGeometry(0.5, 1, 4, 16)), [])
+  const palmGeometry = useMemo(() => new RoundedBoxGeometry(1, 1, 1, 0.18, 6), [])
   const replay = useRef<{ from: THREE.Vector3[]; startedAt: number } | null>(null)
 
-  useEffect(() => () => capsuleGeometries.forEach((geometry) => geometry.dispose()), [capsuleGeometries])
+  useEffect(() => () => {
+    capsuleGeometries.forEach((geometry) => geometry.dispose())
+    palmGeometry.dispose()
+  }, [capsuleGeometries, palmGeometry])
 
   useEffect(() => {
     if (!replayToken || !replayFrom) return
@@ -125,16 +138,18 @@ function HandModel({ hand, variant, jointColors, replayToken = 0, replayFrom }: 
     smoothed.current = []
   }, [replayToken, replayFrom])
 
+  useEffect(() => {
+    hasFrame.current = false
+    smoothed.current = []
+  }, [fitKey])
+
   useFrame(() => {
     const landmarks = sourceLandmarks(hand)
-    const targetFrame = getSceneFrame(hand)
     if (!hasFrame.current) {
+      const targetFrame = getSceneFrame(hand)
       frameScale.current = targetFrame.scale
       frameCenter.current.copy(targetFrame.center)
       hasFrame.current = true
-    } else {
-      frameScale.current += (targetFrame.scale - frameScale.current) * FRAME_SMOOTHING
-      frameCenter.current.lerp(targetFrame.center, FRAME_SMOOTHING)
     }
     const frame = { scale: frameScale.current, center: frameCenter.current }
     const replayProgress = replay.current ? clamp((performance.now() - replay.current.startedAt) / 700, 0, 1) : 1
@@ -183,8 +198,7 @@ function HandModel({ hand, variant, jointColors, replayToken = 0, replayFrom }: 
 
   return (
     <group>
-      <mesh ref={palm}>
-        <sphereGeometry args={[1, 28, 20]} />
+      <mesh ref={palm} geometry={palmGeometry}>
         <meshStandardMaterial color={materialColor} roughness={0.32} metalness={0.04} transparent={opacity < 1} opacity={opacity} depthWrite={!ghost} />
       </mesh>
       {HAND_CONNECTIONS.map(([start, end], index) => (
@@ -202,7 +216,7 @@ function HandModel({ hand, variant, jointColors, replayToken = 0, replayFrom }: 
   )
 }
 
-export function Hand3DView({ hand, className = '', variant = 'live', ghostHand, jointColors, replayToken = 0, replayFrom, onReplay }: Hand3DViewProps) {
+export function Hand3DView({ hand, className = '', variant = 'live', ghostHand, jointColors, replayToken = 0, replayFrom, onReplay, fitKey }: Hand3DViewProps) {
   const [resetKey, setResetKey] = useState(0)
   const isReference = variant === 'reference'
 
@@ -226,7 +240,7 @@ export function Hand3DView({ hand, className = '', variant = 'live', ghostHand, 
           <directionalLight position={[2.8, 3.5, 4]} intensity={2.1} color="#fffaf0" />
           <directionalLight position={[-3, 1.5, -2]} intensity={1.15} color="#72d7c7" />
           <Grid position={[0, -1.03, 0]} args={[5, 5]} cellSize={0.25} cellThickness={0.4} cellColor="#2b5e60" sectionSize={1} sectionThickness={0.85} sectionColor="#4b8580" fadeDistance={4.5} fadeStrength={1.25} infiniteGrid />
-          {hand && <HandModel hand={hand} variant={variant} jointColors={jointColors} replayToken={replayToken} replayFrom={replayFrom} />}
+          {hand && <HandModel hand={hand} variant={variant} jointColors={jointColors} replayToken={replayToken} replayFrom={replayFrom} fitKey={fitKey} />}
           {!isReference && ghostHand && <HandModel hand={ghostHand} variant="ghost" />}
           <OrbitControls enablePan={false} enableDamping dampingFactor={0.08} minDistance={2.3} maxDistance={6.5} target={[0, -0.02, 0]} />
         </Canvas>

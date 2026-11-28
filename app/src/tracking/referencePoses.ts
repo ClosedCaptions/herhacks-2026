@@ -1,3 +1,4 @@
+import { distance3D } from './geometry'
 import type { HandPoint } from './geometry'
 import type { Handedness, TrackedHand } from './types'
 import { calculateFingerAngles } from './angleAnalysis'
@@ -8,6 +9,75 @@ export interface ReferencePosePoint {
   x: number
   y: number
   z: number
+}
+
+function subtract(a: HandPoint, b: HandPoint): ReferencePosePoint {
+  return { x: a.x - b.x, y: a.y - b.y, z: (a.z ?? 0) - (b.z ?? 0) }
+}
+
+function dot(a: ReferencePosePoint, b: ReferencePosePoint): number {
+  return a.x * b.x + a.y * b.y + a.z * b.z
+}
+
+function length(vector: ReferencePosePoint): number {
+  return Math.hypot(vector.x, vector.y, vector.z)
+}
+
+function normalize(vector: ReferencePosePoint): ReferencePosePoint {
+  const magnitude = length(vector)
+  return magnitude > 0.0001 ? { x: vector.x / magnitude, y: vector.y / magnitude, z: vector.z / magnitude } : { x: 0, y: 1, z: 0 }
+}
+
+function cross(a: ReferencePosePoint, b: ReferencePosePoint): ReferencePosePoint {
+  return {
+    x: a.y * b.z - a.z * b.y,
+    y: a.z * b.x - a.x * b.z,
+    z: a.x * b.y - a.y * b.x,
+  }
+}
+
+/**
+ * Convert a real captured hand into the same canonical palm coordinate system
+ * used by the procedural/reference renderer. The basis comes only from the
+ * wrist and MCP landmarks, so finger flexion cannot change the palm scale or
+ * orientation. The captured result is intentionally just data: no scoring or
+ * classifier code depends on it.
+ */
+export function normalizeCapturedReferencePose(hand: TrackedHand): ReferencePosePoint[] | null {
+  const source = hand.worldLandmarks.length === 21 ? hand.worldLandmarks : hand.landmarks
+  if (source.length < 21 || source.some((landmark) => !Number.isFinite(landmark?.x) || !Number.isFinite(landmark?.y) || !Number.isFinite(landmark?.z ?? 0))) return null
+
+  const wrist = source[0]
+  const index = source[5]
+  const middle = source[9]
+  const little = source[17]
+  const acrossRaw = subtract(index, little)
+  const acrossLength = length(acrossRaw)
+  if (acrossLength < 0.01) return null
+  const across = normalize(acrossRaw)
+  const forwardRaw = subtract(middle, wrist)
+  const forwardProjected = {
+    x: forwardRaw.x - across.x * dot(forwardRaw, across),
+    y: forwardRaw.y - across.y * dot(forwardRaw, across),
+    z: forwardRaw.z - across.z * dot(forwardRaw, across),
+  }
+  if (length(forwardProjected) < 0.01) return null
+  const forward = normalize(forwardProjected)
+  const normalRaw = cross(across, forward)
+  if (length(normalRaw) < 0.01) return null
+  const normal = normalize(normalRaw)
+  const palmScale = distance3D(wrist, middle)
+  if (!Number.isFinite(palmScale) || palmScale < 0.01) return null
+
+  const scale = 0.39 / palmScale
+  return source.slice(0, 21).map((landmark) => {
+    const relative = subtract(landmark, wrist)
+    return {
+      x: dot(relative, across) * scale,
+      y: dot(relative, forward) * scale,
+      z: dot(relative, normal) * scale,
+    }
+  })
 }
 
 // Canonical right-hand palm coordinates. The MCPs are compact and each
@@ -123,6 +193,20 @@ export function getReferencePose(position: TendonPosition, handedness: Handednes
 export function createReferenceHand(position: TendonPosition, handedness: Handedness = 'Right'): TrackedHand {
   const pose = getReferencePose(position, handedness)
   const landmarks = pose as unknown as HandPoint[]
+  return {
+    landmarks: landmarks as TrackedHand['landmarks'],
+    worldLandmarks: landmarks as TrackedHand['worldLandmarks'],
+    handedness,
+    confidence: 1,
+  }
+}
+
+export function createCapturedReferenceHand(pose: ReferencePosePoint[], handedness: Handedness = 'Right'): TrackedHand {
+  const mirrored = pose.slice(0, 21).map((landmark) => ({
+    ...landmark,
+    x: handedness === 'Left' ? -landmark.x : landmark.x,
+  }))
+  const landmarks = mirrored as unknown as HandPoint[]
   return {
     landmarks: landmarks as TrackedHand['landmarks'],
     worldLandmarks: landmarks as TrackedHand['worldLandmarks'],

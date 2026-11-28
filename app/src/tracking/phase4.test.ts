@@ -2,7 +2,7 @@ import { calculateFingerAngles } from './angleAnalysis'
 import { classifyHand } from './recognition'
 import { distance3D } from './geometry'
 import type { HandPoint } from './geometry'
-import { createReferenceHand, getReferencePose, REFERENCE_POSITIONS } from './referencePoses'
+import { createCapturedReferenceHand, createReferenceHand, getReferencePose, normalizeCapturedReferencePose, REFERENCE_POSITIONS } from './referencePoses'
 import type { TendonPosition } from '../shared/types'
 
 const equal = (actual: unknown, expected: unknown, message?: string): void => { if (actual !== expected) throw new Error(message ?? `Expected ${String(expected)}, received ${String(actual)}`) }
@@ -59,5 +59,15 @@ for (const position of REFERENCE_POSITIONS as TendonPosition[]) {
 const referenceWithoutTracking = createReferenceHand('HOOK', 'Left')
 equal(referenceWithoutTracking.worldLandmarks.length, 21, 'reference hand must remain available without a live hand')
 equal(referenceWithoutTracking.handedness, 'Left')
+
+const captured = normalizeCapturedReferencePose(createReferenceHand('HOOK', 'Right'))
+ok(captured && captured.length === 21, 'captured reference normalization should preserve all landmarks')
+ok(captured?.every((landmark) => Object.values(landmark).every(Number.isFinite)), 'captured reference normalization should produce finite coordinates')
+equal(captured?.[0].x, 0, 'captured reference should use the wrist as its origin')
+equal(captured?.[0].y, 0, 'captured reference should use the wrist as its origin')
+equal(captured?.[0].z, 0, 'captured reference should use the wrist as its origin')
+const capturedHand = createCapturedReferenceHand(captured ?? [], 'Left')
+equal(capturedHand.worldLandmarks.length, 21, 'captured reference hand should be renderable for either handedness')
+equal(capturedHand.handedness, 'Left')
 
 console.log('Phase 4 reference-pose tests passed')
