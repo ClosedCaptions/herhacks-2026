@@ -14,7 +14,7 @@ import { customExerciseId } from '../../data/customSession'
 import { DEMO_SCENARIOS, clearAll, getCheckIns, getCustomExercises, getSessions, loadDemoData, type DemoScenario } from '../../data/storage'
 import type { Session, Symptoms, TendonPosition } from '../../shared/types'
 import { CustomExercises } from './CustomExercises'
-import { ImportData } from './ImportData'
+import { EvaluateExercise } from './EvaluateExercise'
 
 export interface DashboardProps {
   onStartSession?: () => void
@@ -222,7 +222,7 @@ export function Dashboard({ onStartSession }: DashboardProps) {
           {demoLoader}
         </div>
       </section>
-      <ImportData sessions={sessions} onImported={refresh} />
+      <EvaluateExercise sessions={sessions} />
       <CustomExercises />
       </div>
     )
@@ -404,7 +404,7 @@ export function Dashboard({ onStartSession }: DashboardProps) {
         </>
       )}
 
-      <ImportData sessions={sessions} onImported={refresh} />
+      <EvaluateExercise sessions={sessions} />
       <CustomExercises />
 
       <p className="px-2 text-base text-slate-600">

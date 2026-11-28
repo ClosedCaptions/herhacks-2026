@@ -49,12 +49,6 @@ export function getSessions(): Session[] {
   return sortByDate(readAll())
 }
 
-/** Make the stored imported sessions (ids starting "import-") exactly match `imported`. */
-export function replaceImported(imported: Session[]): void {
-  const others = readAll().filter((s) => !s.id.startsWith('import-'))
-  write(SESSIONS_KEY, sortByDate([...others, ...imported]))
-}
-
 // ---------- Stand-alone check-ins ----------
 // A check-in is saved as soon as the user submits it, so it shows on the dashboard even if no
 // exercise follows. When a session with the same answers is saved later, the duplicate is dropped.

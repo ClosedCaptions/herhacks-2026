@@ -91,19 +91,6 @@ function compact(s: any) {
 
 const isSession = (s: unknown): boolean => !!s && typeof s === 'object' && typeof (s as any).formScore === 'number'
 
-// The user's local spreadsheet: app/server/data/sessions.csv. Read on every request, so edits show up on reload.
-const SHEET_PATH = fileURLToPath(new URL('./data/sessions.csv', import.meta.url))
-
-app.get('/api/local-sheet', async (_req, res) => {
-  try {
-    const text = await readFile(SHEET_PATH, 'utf8')
-    if (text.length > 2_000_000) return res.status(413).json({ error: 'file too large' })
-    res.json({ exists: true, text })
-  } catch {
-    res.json({ exists: false })
-  }
-})
-
 // Angle thresholds spreadsheet (the source of truth for the per-position angle check).
 const THRESHOLDS_PATH = fileURLToPath(new URL('./data/CTS exercise angle thresholds - Exercises.csv', import.meta.url))
 
