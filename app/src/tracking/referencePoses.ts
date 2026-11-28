@@ -34,6 +34,10 @@ function point(x: number, y: number, z = 0): ReferencePosePoint {
   return { x, y, z }
 }
 
+function shortestAngleDelta(from: number, to: number): number {
+  return ((to - from + 540) % 360) - 180
+}
+
 function makeCanonicalPose(position: TendonPosition): ReferencePosePoint[] {
   const points = Array.from({ length: 21 }, () => point(0, 0, 0))
   points[0] = point(0, 0, 0.02)
@@ -46,17 +50,26 @@ function makeCanonicalPose(position: TendonPosition): ReferencePosePoint[] {
     points[chain[0]] = current
     // Heading is measured clockwise from the upward direction. Aligning the
     // straight pose with the wrist-to-MCP vector keeps MCP flexion near zero.
-    let heading = (Math.atan2(baseX, -FINGER_BASE_Y) * 180) / Math.PI
-    // Flex toward the palm center so curled poses stay anatomically compact.
-    const bendDirection = FINGER_BASES[fingerIndex] >= 0 ? -1 : 1
-    FLEXION[position].forEach((flexion, segmentIndex) => {
-      // Tabletop flexes at the MCP into depth, then keeps the IP joints
-      // extended. This avoids spreading the fingers sideways like a cage
-      // while preserving the intended 3D MCP angle.
-      const depthHeading = position === 'TABLETOP' ? 62 : 0
-      if (position !== 'TABLETOP') heading += flexion * bendDirection
-      const radians = (heading * Math.PI) / 180
-      const depthRadians = (depthHeading * Math.PI) / 180
+    const straightHeading = (Math.atan2(baseX, -FINGER_BASE_Y) * 180) / Math.PI
+    const palmHeading = (Math.atan2(-baseX, -1) * 180) / Math.PI + 360
+    const compactCurlHeading = straightHeading + shortestAngleDelta(straightHeading, palmHeading) * 0.7
+    const headings = position === 'FULL_FIST'
+      ? [compactCurlHeading, compactCurlHeading, compactCurlHeading]
+      : position === 'STRAIGHT_FIST'
+        ? [straightHeading + 80, straightHeading + 80, straightHeading + 80]
+        : position === 'HOOK'
+          ? [straightHeading, straightHeading + 82, straightHeading + 130]
+          : [straightHeading, straightHeading, straightHeading]
+    const depthHeadings = position === 'FULL_FIST'
+      ? [0, 78, 126]
+      : position === 'STRAIGHT_FIST'
+        ? [0, 65, 99]
+        : position === 'TABLETOP'
+          ? [62, 62, 62]
+          : [0, 0, 0]
+    FLEXION[position].forEach((_flexion, segmentIndex) => {
+      const radians = (headings[segmentIndex] * Math.PI) / 180
+      const depthRadians = (depthHeadings[segmentIndex] * Math.PI) / 180
       const length = SEGMENT_LENGTHS[fingerIndex][segmentIndex]
       current = point(
         current.x + Math.sin(radians) * Math.cos(depthRadians) * length,

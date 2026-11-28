@@ -63,10 +63,10 @@ function getSceneFrame(landmarks: HandPoint[]): SceneFrame {
 }
 
 function segmentRadii(start: number, end: number): [number, number] {
-  if (PALM_CONNECTIONS.has(`${start}-${end}`)) return [0.09, 0.075]
-  if (start === 0) return [0.065, 0.05]
-  if (JOINT_INDICES.includes(start)) return [0.047, 0.034]
-  return [0.035, 0.025]
+  if (PALM_CONNECTIONS.has(`${start}-${end}`)) return [0.12, 0.095]
+  if (start === 0) return [0.085, 0.065]
+  if (JOINT_INDICES.includes(start)) return [0.062, 0.047]
+  return [0.05, 0.037]
 }
 
 function createPalmGeometry(): THREE.BufferGeometry {
@@ -221,7 +221,7 @@ function HandTubesModel({ hand, variant, jointColors, replayToken = 0, replayFro
       })}
       {Array.from({ length: 21 }, (_, index) => (
         <mesh key={`joint-${index}`} ref={(node) => { joints.current[index] = node }}>
-          <sphereGeometry args={[index === 0 ? 0.075 : JOINT_INDICES.includes(index) ? 0.058 : 0.044, 18, 18]} />
+          <sphereGeometry args={[index === 0 ? 0.09 : JOINT_INDICES.includes(index) ? 0.07 : 0.052, 18, 18]} />
           <meshStandardMaterial
             color={jointColors?.[index] ?? (variant === 'live' ? '#287f7a' : variant === 'reference' ? '#eff8ee' : '#9bf0e4')}
             roughness={0.7}
@@ -249,7 +249,7 @@ export function HandTubesView({ hand, className = '', variant = 'live', ghostHan
       </header>
       <div className="relative aspect-video overflow-hidden rounded-2xl bg-[#102f33] ring-1 ring-teal-900/15">
         <Canvas key={resetKey} dpr={[1, 2]}>
-          <PerspectiveCamera makeDefault position={[0.55, 0.24, 4.8]} fov={35} />
+          <PerspectiveCamera makeDefault position={[0.35, 0.12, 3.45]} fov={35} />
           <color attach="background" args={['#102f33']} />
           <hemisphereLight args={['#effdfa', '#17393c', 2.1]} />
           <directionalLight position={[2.5, 3.5, 4]} intensity={2.2} color="#fffaf0" />
@@ -257,7 +257,7 @@ export function HandTubesView({ hand, className = '', variant = 'live', ghostHan
           <Grid position={[0, -1.02, 0]} args={[5, 5]} cellSize={0.25} cellThickness={0.4} cellColor="#2b5e60" sectionSize={1} sectionThickness={0.85} sectionColor="#4b8580" fadeDistance={4.5} fadeStrength={1.25} infiniteGrid />
           {hand && <HandTubesModel hand={hand} variant={variant} jointColors={jointColors} replayToken={replayToken} replayFrom={replayFrom} frameHand={frameHand} />}
           {!isReference && ghostHand && <HandTubesModel hand={ghostHand} variant="ghost" frameHand={frameHand ?? hand} />}
-          <OrbitControls enablePan={false} enableDamping dampingFactor={0.08} minDistance={3.2} maxDistance={6.5} target={[0, -0.04, 0]} />
+          <OrbitControls enablePan={false} enableDamping dampingFactor={0.08} minDistance={2.2} maxDistance={6.5} target={[0, -0.04, 0]} />
         </Canvas>
         {!hand && !isReference && <div className="pointer-events-none absolute inset-x-0 bottom-4 text-center text-sm text-teal-100/80">Tracking paused — place one hand in the webcam view.</div>}
       </div>
