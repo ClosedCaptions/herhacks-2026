@@ -1,5 +1,5 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
-import { HandTrackingPreview, HandTubesView, RiggedHandView } from '../../tracking'
+import { useMemo, useRef, useState } from 'react'
+import { Hand3DView, HandTrackingPreview } from '../../tracking'
 import { HoldTimer, PositionStabilizer, SequenceCounter, classifyHand, createReferenceHand, positionLabel } from '../../tracking'
 import type { HandTrackingFrame, Handedness, PositionClassification, TrackedHand } from '../../tracking'
 import type { TendonPosition } from '../../shared/types'
@@ -43,7 +43,6 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
   const [paused, setPaused] = useState(false)
   const [handedness, setHandedness] = useState<Handedness>('Right')
   const [replayToken, setReplayToken] = useState(0)
-  const [renderer, setRenderer] = useState<'rigged' | 'tubes'>('rigged')
   const [holdDebug, setHoldDebug] = useState<HoldDebugState>({ detected: 'UNKNOWN', similarity: 0, trackingValid: false, eligible: false, blockedReason: 'Place one hand in view.', elapsedMs: 0 })
   const poseTestMode = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('poseTest')
   const debugAngleMode = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('debugAngles')
@@ -55,11 +54,6 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
   const target = POSITIONS[targetIndex]
   const referenceHand = useMemo(() => createReferenceHand(target, handedness), [target, handedness])
   const replayFrom = useMemo(() => createReferenceHand('STRAIGHT', handedness), [handedness])
-  const handleRendererError = useCallback((error?: Error) => {
-    console.warn('[HandRehab] Anatomical GLB renderer failed; switching to simple view.', error?.message ?? 'Unknown GLB error')
-    setRenderer('tubes')
-  }, [])
-
   const handleFrame = (frame: HandTrackingFrame) => {
     setHandsDetected(frame.hands.length)
     const hand = frame.hands[0] ?? null
@@ -159,22 +153,14 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
         </div>
       </header>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-white px-4 py-3 shadow-sm ring-1 ring-teal-900/5">
-        <div><p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-500">Visualization</p><p className="mt-1 text-sm font-semibold text-teal-950">Choose how to view movement</p></div>
-        <div className="flex rounded-xl bg-teal-50 p-1" role="group" aria-label="Visualization mode">
-          <button type="button" className={`rounded-lg px-3 py-2 text-sm font-semibold ${renderer === 'rigged' ? 'bg-teal-800 text-white shadow-sm' : 'text-teal-800 hover:bg-white'}`} onClick={() => setRenderer('rigged')}>Anatomical</button>
-          <button type="button" className={`rounded-lg px-3 py-2 text-sm font-semibold ${renderer === 'tubes' ? 'bg-teal-800 text-white shadow-sm' : 'text-teal-800 hover:bg-white'}`} onClick={() => setRenderer('tubes')}>Simple</button>
-        </div>
-      </div>
-
       {poseTestMode && <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-dashed border-orange-300 bg-orange-50 px-4 py-3 text-sm" aria-label="Temporary pose test controls"><span className="font-semibold text-orange-900">Pose test mode</span>{POSITIONS.map((position, index) => <button key={position} type="button" className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold ${index === targetIndex ? 'bg-orange-600 text-white' : 'bg-white text-orange-900 ring-1 ring-orange-300'}`} onClick={() => selectTestPose(index)}>{index + 1}. {position.replace('_', ' ')}</button>)}</div>}
 
       {debugAngleMode && <div className="overflow-x-auto rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-4 text-xs text-slate-700" aria-label="Temporary joint angle debugging"><p className="font-semibold text-slate-900">Tracking debug</p><div className="mt-2 grid gap-1 sm:grid-cols-2 lg:grid-cols-4"><span>Target: <strong>{positionLabel(target)}</strong></span><span>Detected: <strong>{positionLabel(holdDebug.detected)}</strong></span><span>Similarity: <strong>{holdDebug.similarity}%</strong></span><span>Tracking valid: <strong>{holdDebug.trackingValid ? 'yes' : 'no'}</strong></span><span>Hold eligible: <strong>{holdDebug.eligible ? 'yes' : 'no'}</strong></span><span>Elapsed: <strong>{Math.round(holdDebug.elapsedMs)} ms</strong></span><span className="sm:col-span-2">Timer: <strong>{holdDebug.blockedReason}</strong></span></div><p className="mt-3 font-semibold text-slate-900">Angles · included/raw → flexion</p><p className="mt-1 text-slate-500">MediaPipe world landmarks: 0° flexion is a straight joint; 180° is fully folded. MCP uses wrist → MCP → PIP, PIP uses MCP → PIP → DIP, DIP uses PIP → DIP → tip.</p><table className="mt-3 min-w-full text-left"><thead><tr className="border-b border-slate-200"><th className="py-1 pr-4">Finger</th><th className="py-1 pr-4">MCP</th><th className="py-1 pr-4">PIP</th><th className="py-1">DIP</th></tr></thead><tbody>{DEBUG_FINGERS.map((finger) => { const angles = analysis?.angles.fingers[finger]; const format = (value: number | null | undefined) => value == null ? '—' : `${Math.round(180 - value)}° → ${Math.round(value)}°`; return <tr key={finger} className="border-b border-slate-100"><th className="py-1 pr-4 capitalize">{finger}</th><td className="py-1 pr-4">{format(angles?.mcp)}</td><td className="py-1 pr-4">{format(angles?.pip)}</td><td className="py-1">{format(angles?.dip)}</td></tr> })}</tbody></table></div>}
 
       <div className="grid items-stretch gap-4 xl:grid-cols-3">
         <HandTrackingPreview autoStart onFrame={handleFrame} jointColors={analysis?.jointColors} />
-        {renderer === 'rigged' ? <RiggedHandView hand={trackedHand} variant="live" onError={handleRendererError} /> : <HandTubesView hand={trackedHand} jointColors={analysis?.jointColors} />}
-        {renderer === 'rigged' ? <RiggedHandView hand={referenceHand} variant="reference" replayToken={replayToken} replayFrom={replayFrom} onReplay={() => setReplayToken((value) => value + 1)} onError={handleRendererError} /> : <HandTubesView hand={referenceHand} variant="reference" replayToken={replayToken} replayFrom={replayFrom} onReplay={() => setReplayToken((value) => value + 1)} />}
+        <Hand3DView hand={trackedHand} variant="live" jointColors={analysis?.jointColors} />
+        <Hand3DView hand={referenceHand} variant="reference" replayToken={replayToken} replayFrom={replayFrom} onReplay={() => setReplayToken((value) => value + 1)} />
       </div>
 
       <div className="grid gap-4 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-teal-900/5 lg:grid-cols-[0.7fr_1.25fr_1.6fr]" aria-live="polite">

@@ -1,174 +1,236 @@
 import { Canvas, useFrame } from '@react-three/fiber'
 import { Grid, OrbitControls, PerspectiveCamera } from '@react-three/drei'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
-import { HAND_CONNECTIONS, distance3D } from './geometry'
+import { HAND_CONNECTIONS } from './geometry'
 import type { HandPoint } from './geometry'
 import type { TrackedHand } from './types'
 
 export interface Hand3DViewProps {
   hand: TrackedHand | null
   className?: string
+  variant?: 'live' | 'reference' | 'ghost'
+  ghostHand?: TrackedHand | null
+  jointColors?: Partial<Record<number, string>>
+  replayToken?: number
+  replayFrom?: TrackedHand | null
+  onReplay?: () => void
 }
 
-const JOINT_COLORS = [
-  '#f3eee3', '#f7c981', '#f7c981', '#f7c981', '#f7c981',
-  '#58c9b7', '#58c9b7', '#58c9b7', '#58c9b7', '#78d7c8',
-  '#78d7c8', '#78d7c8', '#78d7c8', '#9be1d5', '#9be1d5',
-  '#9be1d5', '#9be1d5', '#c2ece5', '#c2ece5', '#c2ece5', '#c2ece5',
-]
+const TARGET_HAND_HEIGHT = 1.58
+const DEFAULT_SCALE = 6
+const LANDMARK_SMOOTHING = 0.24
+const FRAME_SMOOTHING = 0.1
+const JOINT_INDICES = new Set([5, 9, 13, 17])
+const PALM_CONNECTIONS = new Set(['0-5', '5-9', '9-13', '13-17'])
+const WORLD_UP = new THREE.Vector3(0, 1, 0)
 
-const PALM_CONNECTIONS = new Set(['5-9', '9-13', '13-17'])
-const BONE_SPECS = HAND_CONNECTIONS.map(([start, end]) => {
-  const palm = start === 0 || PALM_CONNECTIONS.has(`${start}-${end}`)
-  const radius = palm ? 0.042 : start === 0 ? 0.036 : 0.03
-  return { start, end, startRadius: radius, endRadius: radius * 0.7, palm }
-})
-
-const SMOOTHING = 0.2
-const SCALE_SMOOTHING = 0.08
-const DEFAULT_SCALE = 8
+interface SceneFrame {
+  scale: number
+  center: THREE.Vector3
+}
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
 }
 
-function toScenePoint(point: HandPoint, scale: number): THREE.Vector3 {
-  // World coordinates are metric, y-down, and camera-facing z. Flip axes for the studio scene.
-  // X is also flipped so the 3D hand follows the mirrored webcam preview.
-  return new THREE.Vector3(-point.x * scale, -point.y * scale, -point.z * scale)
+function sourceLandmarks(hand: TrackedHand): HandPoint[] {
+  return hand.worldLandmarks.length === 21 ? hand.worldLandmarks : hand.landmarks
 }
 
-function HandModel({ hand }: { hand: TrackedHand }) {
+function rawScenePoint(point: HandPoint, handedness: TrackedHand['handedness']): THREE.Vector3 {
+  // MediaPipe world landmarks use camera-facing, y-down coordinates. The
+  // handedness-aware x conversion keeps live and mirrored reference hands
+  // consistent without introducing a negative object scale.
+  const xSign = handedness === 'Left' ? 1 : -1
+  return new THREE.Vector3(xSign * point.x, -point.y, -point.z)
+}
+
+function getSceneFrame(hand: TrackedHand): SceneFrame {
+  const points = sourceLandmarks(hand)
+    .slice(0, 21)
+    .filter((point): point is HandPoint => Number.isFinite(point?.x) && Number.isFinite(point?.y) && Number.isFinite(point?.z ?? 0))
+    .map((point) => rawScenePoint(point, hand.handedness))
+  if (!points.length) return { scale: DEFAULT_SCALE, center: new THREE.Vector3() }
+
+  const min = points.reduce((value, point) => value.min(point), points[0].clone())
+  const max = points.reduce((value, point) => value.max(point), points[0].clone())
+  const size = max.clone().sub(min)
+  const framingHeight = Math.max(size.y, size.x * 0.88, size.z * 0.9, 0.05)
+  return {
+    scale: clamp(TARGET_HAND_HEIGHT / framingHeight, 3.5, 14),
+    center: min.add(max).multiplyScalar(0.5),
+  }
+}
+
+function toScenePoint(point: HandPoint, hand: TrackedHand, frame: SceneFrame): THREE.Vector3 {
+  return rawScenePoint(point, hand.handedness).sub(frame.center).multiplyScalar(frame.scale)
+}
+
+function radiusForConnection(start: number, end: number): number {
+  if (PALM_CONNECTIONS.has(`${start}-${end}`)) return 0.135
+  if (start === 0) return 0.12
+  if (JOINT_INDICES.has(start)) return 0.095
+  return 0.078
+}
+
+function setPalmTransform(mesh: THREE.Mesh, points: THREE.Vector3[]): void {
+  const wrist = points[0]
+  const index = points[5]
+  const middle = points[9]
+  const ring = points[13]
+  const little = points[17]
+  if (!wrist || !index || !middle || !ring || !little) return
+
+  const across = index.clone().sub(little)
+  const forward = middle.clone().sub(wrist)
+  const width = across.length()
+  const length = forward.length()
+  if (width < 0.01 || length < 0.01) return
+
+  const xAxis = across.normalize()
+  const yAxis = forward.sub(xAxis.clone().multiplyScalar(forward.dot(xAxis))).normalize()
+  const zAxis = xAxis.clone().cross(yAxis).normalize()
+  const basis = new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis)
+  const palmCenter = [wrist, index, middle, ring, little]
+    .reduce((sum, point) => sum.add(point), new THREE.Vector3())
+    .multiplyScalar(1 / 5)
+
+  mesh.position.copy(palmCenter)
+  mesh.quaternion.setFromRotationMatrix(basis)
+  mesh.scale.set(width * 0.62, length * 0.7, clamp(width * 0.22, 0.16, 0.3))
+}
+
+function HandModel({ hand, variant, jointColors, replayToken = 0, replayFrom }: { hand: TrackedHand; variant: 'live' | 'reference' | 'ghost'; jointColors?: Partial<Record<number, string>>; replayToken?: number; replayFrom?: TrackedHand | null }) {
   const joints = useRef<(THREE.Mesh | null)[]>([])
   const bones = useRef<(THREE.Mesh | null)[]>([])
+  const palm = useRef<THREE.Mesh>(null)
   const smoothed = useRef<THREE.Vector3[]>([])
-  const sceneScale = useRef(DEFAULT_SCALE)
+  const frameScale = useRef(DEFAULT_SCALE)
+  const frameCenter = useRef(new THREE.Vector3())
+  const hasFrame = useRef(false)
   const targets = useMemo(() => Array.from({ length: 21 }, () => new THREE.Vector3()), [])
-  const fallbackLandmarks = hand.landmarks
+  const capsuleGeometries = useMemo(() => HAND_CONNECTIONS.map(() => new THREE.CapsuleGeometry(0.5, 1, 4, 16)), [])
+  const replay = useRef<{ from: THREE.Vector3[]; startedAt: number } | null>(null)
+
+  useEffect(() => () => capsuleGeometries.forEach((geometry) => geometry.dispose()), [capsuleGeometries])
+
+  useEffect(() => {
+    if (!replayToken || !replayFrom) return
+    const replayFrame = getSceneFrame(replayFrom)
+    replay.current = {
+      from: sourceLandmarks(replayFrom).map((point) => toScenePoint(point, replayFrom, replayFrame)),
+      startedAt: performance.now(),
+    }
+    smoothed.current = []
+  }, [replayToken, replayFrom])
 
   useFrame(() => {
-    const landmarks = hand.worldLandmarks.length === 21 ? hand.worldLandmarks : fallbackLandmarks
-    const palmLength = landmarks.length === 21 ? distance3D(landmarks[0], landmarks[9]) : 0
-    const targetScale = palmLength > 0.01 ? clamp(0.72 / palmLength, 5.5, 11.5) : DEFAULT_SCALE
-    sceneScale.current += (targetScale - sceneScale.current) * SCALE_SMOOTHING
+    const landmarks = sourceLandmarks(hand)
+    const targetFrame = getSceneFrame(hand)
+    if (!hasFrame.current) {
+      frameScale.current = targetFrame.scale
+      frameCenter.current.copy(targetFrame.center)
+      hasFrame.current = true
+    } else {
+      frameScale.current += (targetFrame.scale - frameScale.current) * FRAME_SMOOTHING
+      frameCenter.current.lerp(targetFrame.center, FRAME_SMOOTHING)
+    }
+    const frame = { scale: frameScale.current, center: frameCenter.current }
+    const replayProgress = replay.current ? clamp((performance.now() - replay.current.startedAt) / 700, 0, 1) : 1
 
     for (let index = 0; index < 21; index += 1) {
-      const joint = joints.current[index]
       const source = landmarks[index]
-      if (!joint || !source) continue
-      const target = targets[index].copy(toScenePoint(source, sceneScale.current))
-      const previous = smoothed.current[index] ?? target.clone()
-      smoothed.current[index] = previous.lerp(target, SMOOTHING)
-      joint.position.copy(smoothed.current[index])
+      if (!source) continue
+      const target = targets[index].copy(toScenePoint(source, hand, frame))
+      const desired = replay.current?.from[index]?.clone().lerp(target, replayProgress) ?? target
+      const previous = smoothed.current[index] ?? desired.clone()
+      smoothed.current[index] = previous.lerp(desired, LANDMARK_SMOOTHING)
     }
+    if (replay.current && replayProgress >= 1) replay.current = null
+    if (smoothed.current.length < 21) return
 
-    const axis = new THREE.Vector3(0, 1, 0)
+    if (palm.current) setPalmTransform(palm.current, smoothed.current)
+
     const direction = new THREE.Vector3()
     const midpoint = new THREE.Vector3()
-    for (let index = 0; index < BONE_SPECS.length; index += 1) {
+    HAND_CONNECTIONS.forEach(([start, end], index) => {
       const bone = bones.current[index]
-      const spec = BONE_SPECS[index]
-      const start = joints.current[spec.start]?.position
-      const end = joints.current[spec.end]?.position
-      if (!bone || !start || !end) continue
-      direction.subVectors(end, start)
+      const first = smoothed.current[start]
+      const second = smoothed.current[end]
+      if (!bone || !first || !second) return
+      direction.subVectors(second, first)
       const length = direction.length()
-      if (length === 0) continue
-      midpoint.addVectors(start, end).multiplyScalar(0.5)
+      if (length < 0.001) return
+      const radius = radiusForConnection(start, end)
+      midpoint.addVectors(first, second).multiplyScalar(0.5)
       bone.position.copy(midpoint)
-      bone.quaternion.setFromUnitVectors(axis, direction.normalize())
-      bone.scale.set(1, length, 1)
-    }
+      bone.quaternion.setFromUnitVectors(WORLD_UP, direction.normalize())
+      bone.scale.set(radius * 2, (length + radius * 2) / 2, radius * 2)
+    })
+    smoothed.current.forEach((point, index) => {
+      const joint = joints.current[index]
+      if (joint) joint.position.copy(point)
+    })
   })
+
+  const live = variant === 'live'
+  const ghost = variant === 'ghost'
+  const materialColor = live ? '#2b9c91' : variant === 'reference' ? '#b4e9dc' : '#6bd5c8'
+  const opacity = ghost ? 0.22 : variant === 'reference' ? 0.82 : 1
 
   return (
     <group>
-      {BONE_SPECS.map(({ start, end, startRadius, endRadius, palm: isPalm }, index) => (
-        <mesh
-          key={`bone-${start}-${end}`}
-          ref={(node) => {
-            bones.current[index] = node
-          }}
-        >
-          <cylinderGeometry args={[endRadius, startRadius, 1, 16, 1]} />
-          <meshStandardMaterial
-            color={isPalm ? '#f3eee3' : '#59c9b8'}
-            roughness={isPalm ? 0.4 : 0.32}
-            metalness={0.06}
-          />
+      <mesh ref={palm}>
+        <sphereGeometry args={[1, 28, 20]} />
+        <meshStandardMaterial color={materialColor} roughness={0.32} metalness={0.04} transparent={opacity < 1} opacity={opacity} depthWrite={!ghost} />
+      </mesh>
+      {HAND_CONNECTIONS.map(([start, end], index) => (
+        <mesh key={`bone-${start}-${end}`} ref={(node) => { bones.current[index] = node }} geometry={capsuleGeometries[index]}>
+          <meshStandardMaterial color={materialColor} roughness={0.3} metalness={0.03} transparent={opacity < 1} opacity={opacity} depthWrite={!ghost} />
         </mesh>
       ))}
       {Array.from({ length: 21 }, (_, index) => (
-        <mesh
-          key={`joint-${index}`}
-          ref={(node) => {
-            joints.current[index] = node
-          }}
-        >
-          <sphereGeometry args={[index === 0 ? 0.07 : index === 5 || index === 9 || index === 13 || index === 17 ? 0.055 : 0.043, 16, 16]} />
-          <meshStandardMaterial color={JOINT_COLORS[index]} roughness={0.3} metalness={0.12} />
+        <mesh key={`joint-${index}`} ref={(node) => { joints.current[index] = node }}>
+          <sphereGeometry args={[JOINT_INDICES.has(index) ? 0.11 : index === 0 ? 0.14 : 0.082, 20, 16]} />
+          <meshStandardMaterial color={jointColors?.[index] ?? materialColor} roughness={0.28} metalness={0.03} transparent={opacity < 1} opacity={opacity} depthWrite={!ghost} />
         </mesh>
       ))}
     </group>
   )
 }
 
-export function Hand3DView({ hand, className = '' }: Hand3DViewProps) {
+export function Hand3DView({ hand, className = '', variant = 'live', ghostHand, jointColors, replayToken = 0, replayFrom, onReplay }: Hand3DViewProps) {
   const [resetKey, setResetKey] = useState(0)
+  const isReference = variant === 'reference'
 
   return (
-    <section className={`flex h-full flex-col rounded-3xl bg-white p-4 shadow-sm ring-1 ring-teal-900/5 sm:p-5 ${className}`} aria-label="3D hand visualization">
+    <section className={`flex h-full flex-col rounded-3xl bg-white p-4 shadow-sm ring-1 ring-teal-900/5 sm:p-5 ${className}`} aria-label={isReference ? 'Reference 3D hand visualization' : 'Simple 3D hand visualization'}>
       <header className="flex items-center justify-between gap-3 px-1 pb-3">
         <div>
-          <p className="text-xs font-bold uppercase tracking-[0.18em] text-teal-700">Motion map</p>
-          <p className="mt-1 text-base font-semibold text-teal-950">3D hand visualization</p>
+          <p className="text-xs font-bold uppercase tracking-[0.18em] text-teal-700">{isReference ? 'Target demonstration' : 'Motion map'}</p>
+          <p className="mt-1 text-base font-semibold text-teal-950">{isReference ? 'Reference hand' : 'Digital hand'}</p>
         </div>
-        <button
-          type="button"
-          className="rounded-lg px-3 py-2 text-sm font-semibold text-teal-800 ring-1 ring-teal-700/25 hover:bg-teal-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700"
-          onClick={() => setResetKey((value) => value + 1)}
-        >
-          Reset view
-        </button>
+        <div className="flex items-center gap-2">
+          {onReplay && <button type="button" aria-label="Replay target hand" title="Replay target hand" className="grid h-8 w-8 place-items-center rounded-lg text-lg font-semibold text-teal-800 ring-1 ring-teal-700/25 hover:bg-teal-50" onClick={onReplay}>↻</button>}
+          <button type="button" aria-label="Reset hand view" title="Reset view" className="grid h-8 w-8 place-items-center rounded-lg text-lg font-semibold text-teal-800 ring-1 ring-teal-700/25 hover:bg-teal-50" onClick={() => setResetKey((value) => value + 1)}>↺</button>
+        </div>
       </header>
       <div className="relative aspect-video overflow-hidden rounded-2xl bg-[#102f33] ring-1 ring-teal-900/15">
         <Canvas key={resetKey} dpr={[1, 2]}>
-          <PerspectiveCamera makeDefault position={[0, 0.02, 4.1]} fov={32} />
+          <PerspectiveCamera makeDefault position={[0.32, 0.12, 3.55]} fov={32} />
           <color attach="background" args={['#102f33']} />
-          <hemisphereLight args={['#effdfa', '#17393c', 2.1]} />
-          <directionalLight position={[2.5, 3.5, 4]} intensity={2.2} color="#fffaf0" />
-          <directionalLight position={[-3, 1.5, -2]} intensity={1.2} color="#72d7c7" />
-          <Grid
-            position={[0, -1.08, 0]}
-            args={[5, 5]}
-            cellSize={0.25}
-            cellThickness={0.45}
-            cellColor="#2b5e60"
-            sectionSize={1}
-            sectionThickness={0.9}
-            sectionColor="#4b8580"
-            fadeDistance={4.5}
-            fadeStrength={1.25}
-            infiniteGrid
-          />
-          {hand && <HandModel hand={hand} />}
-          <OrbitControls
-            enablePan={false}
-            enableDamping
-            dampingFactor={0.08}
-            minDistance={2.6}
-            maxDistance={6.5}
-            target={[0, 0.04, 0]}
-          />
+          <hemisphereLight args={['#effdfa', '#17393c', 2.25]} />
+          <directionalLight position={[2.8, 3.5, 4]} intensity={2.1} color="#fffaf0" />
+          <directionalLight position={[-3, 1.5, -2]} intensity={1.15} color="#72d7c7" />
+          <Grid position={[0, -1.03, 0]} args={[5, 5]} cellSize={0.25} cellThickness={0.4} cellColor="#2b5e60" sectionSize={1} sectionThickness={0.85} sectionColor="#4b8580" fadeDistance={4.5} fadeStrength={1.25} infiniteGrid />
+          {hand && <HandModel hand={hand} variant={variant} jointColors={jointColors} replayToken={replayToken} replayFrom={replayFrom} />}
+          {!isReference && ghostHand && <HandModel hand={ghostHand} variant="ghost" />}
+          <OrbitControls enablePan={false} enableDamping dampingFactor={0.08} minDistance={2.3} maxDistance={6.5} target={[0, -0.02, 0]} />
         </Canvas>
-        {!hand && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-4 text-center text-sm text-teal-100/80">
-            Waiting for a hand in the webcam view…
-          </div>
-        )}
+        {!hand && !isReference && <div className="pointer-events-none absolute inset-x-0 bottom-4 text-center text-sm text-teal-100/80">Tracking paused — place one hand in the webcam view.</div>}
       </div>
-      <p className="px-1 pt-2 text-xs text-slate-500">Drag to orbit · Scroll to zoom · World-landmark depth</p>
+      <p className="px-1 pt-2 text-xs text-slate-500">Drag to orbit · Scroll to zoom · {isReference ? 'Follow the demonstrated position' : 'Live articulated hand'}</p>
     </section>
   )
 }
