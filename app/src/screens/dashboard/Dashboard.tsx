@@ -10,7 +10,8 @@ import {
   YAxis,
 } from 'recharts'
 import { getSafetyFlag, getWeeklySummary, getWeeklySummaryAI, positionLabel, type WeeklySummary } from '../../coach/coach'
-import { DEMO_SCENARIOS, clearAll, getCheckIns, getSessions, loadDemoData, type DemoScenario } from '../../data/storage'
+import { customExerciseId } from '../../data/customSession'
+import { DEMO_SCENARIOS, clearAll, getCheckIns, getCustomExercises, getSessions, loadDemoData, type DemoScenario } from '../../data/storage'
 import type { Session, Symptoms, TendonPosition } from '../../shared/types'
 import { CustomExercises } from './CustomExercises'
 import { ImportData } from './ImportData'
@@ -25,6 +26,9 @@ const INDIGO = '#4f46e5'
 const AMBER = '#b7791f'
 const SLATE = '#475569'
 const GRID = '#cbd5d1'
+
+// Extra line colours for the user's own exercises, assigned in the order they appear.
+const CUSTOM_COLORS = ['#be185d', '#0369a1', '#4d7c0f', '#7c3aed', '#b45309']
 
 const POSITION_ORDER: TendonPosition[] = ['STRAIGHT', 'HOOK', 'FULL_FIST', 'TABLETOP', 'STRAIGHT_FIST']
 const POSITION_COLORS: Record<TendonPosition, string> = {
@@ -129,15 +133,23 @@ export function Dashboard({ onStartSession }: DashboardProps) {
     return points.map(({ at, r }) => ({ date: dateLabel(at), Tingling: r.tingling, Numbness: r.numbness, Pain: r.pain }))
   }, [sessions, checkIns])
 
-  const formData = useMemo(
-    () =>
-      sessions.map((s) => {
-        const row: Record<string, string | number | undefined> = { date: dateLabel(s.completedAt) }
-        for (const p of s.positions) row[positionLabel(p.position)] = Math.round(p.formScore)
-        return row
-      }),
-    [sessions],
-  )
+  // Form score per built-in position, plus one line per exercise the user made themselves.
+  const { formData, customLines } = useMemo(() => {
+    const names = new Map(getCustomExercises().map((e) => [e.id, e.name]))
+    const lines: string[] = []
+    const data = sessions.map((s) => {
+      const row: Record<string, string | number | undefined> = { date: dateLabel(s.completedAt) }
+      for (const p of s.positions) row[positionLabel(p.position)] = Math.round(p.formScore)
+      const customId = customExerciseId(s.id)
+      if (customId) {
+        const line = `Own: ${names.get(customId) ?? 'your exercise'}`
+        if (!lines.includes(line)) lines.push(line)
+        row[line] = Math.round(s.formScore)
+      }
+      return row
+    })
+    return { formData: data, customLines: lines }
+  }, [sessions])
 
   const gripData = useMemo(
     () =>
@@ -322,8 +334,8 @@ export function Dashboard({ onStartSession }: DashboardProps) {
 
       {latest && (
         <>
-      <Card title="Form score by position" note="Higher is better (0–100).">
-        <div className="h-96 w-full" role="img" aria-label="Line chart of form score for each hand position over time">
+      <Card title="Form score by position" note="Higher is better (0–100). Your own exercises appear as dashed lines.">
+        <div className="h-96 w-full" role="img" aria-label="Line chart of form score for each hand position and each of your own exercises over time">
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={formData} margin={{ top: 8, right: 16, bottom: 0, left: 0 }}>
               <CartesianGrid stroke={GRID} strokeDasharray="3 3" vertical={false} />
@@ -342,12 +354,28 @@ export function Dashboard({ onStartSession }: DashboardProps) {
                   connectNulls
                 />
               ))}
+              {customLines.map((line, i) => (
+                <Line
+                  key={line}
+                  type="monotone"
+                  dataKey={line}
+                  stroke={CUSTOM_COLORS[i % CUSTOM_COLORS.length]}
+                  strokeWidth={3}
+                  strokeDasharray="8 4"
+                  dot={{ r: 4 }}
+                  connectNulls
+                />
+              ))}
             </LineChart>
           </ResponsiveContainer>
         </div>
         <DataTable
-          head={['Date', ...POSITION_ORDER.map(positionLabel)]}
-          rows={formData.map((d) => [d.date as string, ...POSITION_ORDER.map((p) => d[positionLabel(p)] ?? '–')])}
+          head={['Date', ...POSITION_ORDER.map(positionLabel), ...customLines]}
+          rows={formData.map((d) => [
+            d.date as string,
+            ...POSITION_ORDER.map((p) => d[positionLabel(p)] ?? '–'),
+            ...customLines.map((l) => d[l] ?? '–'),
+          ])}
         />
       </Card>
 
