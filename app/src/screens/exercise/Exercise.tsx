@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Hand3DView, HandTrackingPreview } from '../../tracking'
+import { HandTrackingPreview } from '../../tracking'
+import { HandTubesClassic } from '../../tracking/HandTubesClassic'
 import { DemoHand } from '../../coach/DemoHand'
 import { HoldTimer, PositionStabilizer, SequenceCounter, classifyHand, normalizeCapturedReferencePose, positionLabel } from '../../tracking'
 import type { HandTrackingFrame, Handedness, PositionClassification, TrackedHand } from '../../tracking'
 import type { TendonPosition } from '../../shared/types'
 import type { ReferencePosePoint } from '../../tracking/referencePoses'
 import { SessionRecorder } from '../../data/sessionRecorder'
+import { ArduinoWearablePanel } from '../../hardware'
+import { useSharedWearable } from '../../hardware/HardwareProvider'
 
 const POSITIONS: TendonPosition[] = ['STRAIGHT', 'HOOK', 'FULL_FIST', 'TABLETOP', 'STRAIGHT_FIST']
 const POSITION_INSTRUCTIONS: Record<TendonPosition, string> = {
@@ -75,6 +78,7 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
 
   const target = POSITIONS[targetIndex]
   capturedPosesRef.current = capturedPoses
+  const wearable = useSharedWearable(Boolean(analysis && (analysis.score < 58 || analysis.position !== target)))
 
   const capturePose = useCallback((position: TendonPosition) => {
     const normalized = trackedHandRef.current ? normalizeCapturedReferencePose(trackedHandRef.current) : null
@@ -202,6 +206,16 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
     setTargetIndex(index)
   }
 
+  const handleExit = async () => {
+    await wearable.setLed(false)
+    onExit()
+  }
+
+  const handleFinish = async () => {
+    await wearable.setLed(false)
+    onComplete(recorder.current)
+  }
+
   const trackingLabel = !handsDetected ? 'Tracking lost' : paused ? 'Paused' : 'Tracking active'
   const trackingColour = !handsDetected ? 'bg-orange-400' : paused ? 'bg-amber-400' : 'bg-emerald-500'
   const detectedLabel = analysis ? positionLabel(analysis.position) : 'Unknown position'
@@ -220,7 +234,7 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
         </div>
         <div className="flex items-center gap-2">
           <button type="button" className="rounded-xl bg-white px-3 py-2 text-sm font-semibold text-teal-900 ring-1 ring-teal-700/30 hover:bg-teal-50" onClick={togglePause}>{paused ? 'Resume' : 'Pause'}</button>
-          <button type="button" className="rounded-xl bg-white px-3 py-2 text-sm font-semibold text-teal-900 ring-1 ring-teal-700/30 hover:bg-teal-50" onClick={onExit}>Exit</button>
+          <button type="button" className="rounded-xl bg-white px-3 py-2 text-sm font-semibold text-teal-900 ring-1 ring-teal-700/30 hover:bg-teal-50" onClick={() => void handleExit()}>Exit</button>
         </div>
       </header>
 
@@ -230,9 +244,11 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
 
       {debugAngleMode && <div className="overflow-x-auto rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-4 text-xs text-slate-700" aria-label="Temporary joint angle debugging"><p className="font-semibold text-slate-900">Tracking debug</p><div className="mt-2 grid gap-1 sm:grid-cols-2 lg:grid-cols-4"><span>Target: <strong>{positionLabel(target)}</strong></span><span>Detected: <strong>{positionLabel(holdDebug.detected)}</strong></span><span>Similarity: <strong>{holdDebug.similarity}%</strong></span><span>Tracking valid: <strong>{holdDebug.trackingValid ? 'yes' : 'no'}</strong></span><span>Hold eligible: <strong>{holdDebug.eligible ? 'yes' : 'no'}</strong></span><span>Elapsed: <strong>{Math.round(holdDebug.elapsedMs)} ms</strong></span><span className="sm:col-span-2">Timer: <strong>{holdDebug.blockedReason}</strong></span></div><p className="mt-3 font-semibold text-slate-900">Angles · included/raw → flexion</p><p className="mt-1 text-slate-500">MediaPipe world landmarks: 0° flexion is a straight joint; 180° is fully folded. MCP uses wrist → MCP → PIP, PIP uses MCP → PIP → DIP, DIP uses PIP → DIP → tip.</p><table className="mt-3 min-w-full text-left"><thead><tr className="border-b border-slate-200"><th className="py-1 pr-4">Finger</th><th className="py-1 pr-4">MCP</th><th className="py-1 pr-4">PIP</th><th className="py-1">DIP</th></tr></thead><tbody>{DEBUG_FINGERS.map((finger) => { const angles = analysis?.angles.fingers[finger]; const format = (value: number | null | undefined) => value == null ? '—' : `${Math.round(180 - value)}° → ${Math.round(value)}°`; return <tr key={finger} className="border-b border-slate-100"><th className="py-1 pr-4 capitalize">{finger}</th><td className="py-1 pr-4">{format(angles?.mcp)}</td><td className="py-1 pr-4">{format(angles?.pip)}</td><td className="py-1">{format(angles?.dip)}</td></tr> })}</tbody></table></div>}
 
+      <ArduinoWearablePanel wearable={wearable} />
+
       <div className="grid items-stretch gap-4 xl:grid-cols-3">
         <HandTrackingPreview autoStart onFrame={handleFrame} jointColors={analysis?.jointColors} />
-        <Hand3DView hand={trackedHand} variant="live" jointColors={analysis?.jointColors} />
+        <HandTubesClassic hand={trackedHand} />
         <DemoHand position={target} />
       </div>
 
@@ -246,7 +262,7 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
         <div className="flex flex-wrap gap-1.5" aria-label="Exercise progress">
           {POSITIONS.map((position, index) => <span key={position} className={`rounded-full px-2.5 py-1.5 text-xs font-semibold ${index === targetIndex ? 'bg-teal-800 text-white' : index < targetIndex ? 'bg-teal-100 text-teal-800' : 'bg-slate-100 text-slate-500'}`}>{index + 1}. {position.replace('_', ' ')}</span>)}
         </div>
-        <button type="button" className="rounded-xl bg-teal-800 px-4 py-2.5 text-sm font-bold text-white hover:bg-teal-900" onClick={() => onComplete(recorder.current)}>Finish exercise</button>
+        <button type="button" className="rounded-xl bg-teal-800 px-4 py-2.5 text-sm font-bold text-white hover:bg-teal-900" onClick={() => void handleFinish()}>Finish exercise</button>
       </div>
       <p className="text-center text-xs text-slate-500">Prototype movement guidance — not a clinical measurement. Stop if you feel pain.</p>
     </section>

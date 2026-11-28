@@ -109,7 +109,9 @@ export interface PinchProps {
 
 export function Pinch({ onComplete, onExit }: PinchProps) {
   const hw = useHardware()
-  const connected = hw.status !== 'none'
+  // 'connected' means the sensor is there and sending readings. A real sensor that goes quiet counts as disconnected.
+  const hasSensor = hw.status !== 'none'
+  const connected = hasSensor && !hw.stale
 
   const [view, setView] = useState<View>({ stage: 'setup', cal: 'intro', calLeftMs: CALIBRATE_MS, pct: 0, rep: 1, phase: 'pinch', holdMs: 0, restMs: 0 })
 
@@ -255,18 +257,27 @@ export function Pinch({ onComplete, onExit }: PinchProps) {
   )
 
   // a) No sensor yet.
-  if (!connected && view.stage === 'setup') {
+  if (!hasSensor && view.stage === 'setup') {
     return (
       <section className={card}>
         <p className="text-base font-semibold uppercase tracking-[0.18em] text-teal-800">Pinch strength</p>
         <h2 className="mt-2 text-3xl font-semibold text-teal-950">Connect a sensor first</h2>
         <p className="mt-3 max-w-2xl text-xl text-slate-800">
-          This exercise reads a pressure sensor. Choose “Simulated” in the Sensor menu at the top of the page. Connecting a real Arduino is coming soon.
+          This exercise reads a pressure sensor. Plug in your Arduino and click “Connect Arduino”, or use the simulated sensor to try it out.
         </p>
         <div className="mt-6 flex flex-wrap items-center gap-6">
-          <button type="button" className={`${bigBtn} bg-teal-800 hover:bg-teal-900`} onClick={() => hw.setMode('simulated')}>
+          <button
+            type="button"
+            className={`${bigBtn} bg-teal-800 hover:bg-teal-900 disabled:opacity-40`}
+            disabled={!hw.arduinoSupported || hw.connecting}
+            onClick={() => hw.setMode('arduino')}
+          >
+            {hw.connecting ? 'Connecting…' : 'Connect Arduino'}
+          </button>
+          <button type="button" className={`${bigBtn} bg-slate-600 hover:bg-slate-700`} onClick={() => hw.setMode('simulated')}>
             Use simulated sensor
           </button>
+          {!hw.arduinoSupported && <p className="w-full text-base text-slate-700">Connecting an Arduino needs Chrome or Edge.</p>}
           {exit}
         </div>
       </section>
@@ -274,7 +285,7 @@ export function Pinch({ onComplete, onExit }: PinchProps) {
   }
 
   // The sensor went away part-way through.
-  if (!connected) {
+  if (!connected && view.stage !== 'setup') {
     return (
       <section className={card} role="alert">
         <h2 className="text-3xl font-semibold text-teal-950">The sensor was disconnected</h2>
@@ -282,7 +293,7 @@ export function Pinch({ onComplete, onExit }: PinchProps) {
           Your exercise is paused. Reconnect the sensor to carry on from where you were.
         </p>
         <div className="mt-6 flex flex-wrap items-center gap-6">
-          <button type="button" className={`${bigBtn} bg-teal-800 hover:bg-teal-900`} onClick={() => hw.setMode('simulated')}>
+          <button type="button" className={`${bigBtn} bg-teal-800 hover:bg-teal-900`} onClick={hw.reconnect}>
             Reconnect
           </button>
           {exit}
