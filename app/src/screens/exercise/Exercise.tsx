@@ -6,7 +6,7 @@ import type { TendonPosition } from '../../shared/types'
 import type { ReferencePosePoint } from '../../tracking/referencePoses'
 import { SessionRecorder } from '../../data/sessionRecorder'
 import { ArduinoWearablePanel } from '../../hardware'
-import { useHardware } from '../../hardware/HardwareProvider'
+import { useSharedWearable } from '../../hardware/HardwareProvider'
 
 const POSITIONS: TendonPosition[] = ['STRAIGHT', 'HOOK', 'FULL_FIST', 'TABLETOP', 'STRAIGHT_FIST']
 const POSITION_INSTRUCTIONS: Record<TendonPosition, string> = {
@@ -85,7 +85,6 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
     const captured = capturedPoses.STRAIGHT
     return captured ? createCapturedReferenceHand(captured, handedness) : createReferenceHand('STRAIGHT', handedness)
   }, [capturedPoses, handedness])
-  const { wearable } = useHardware()
   // Follow the same eligibility gate used by the hold timer. The detected
   // label is informative and can disagree with a target-fit score; it must
   // not keep the physical LED latched on by itself.
@@ -93,10 +92,7 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
   // while no reliable pose has been classified. Only a meaningful, incorrect
   // pose should trigger physical feedback.
   const incorrectForm = holdDebug.trackingValid && holdDebug.detected !== 'UNKNOWN' && !holdDebug.eligible
-
-  useEffect(() => {
-    if (wearable.status === 'connected') void wearable.setLed(incorrectForm)
-  }, [incorrectForm, wearable.setLed, wearable.status])
+  const wearable = useSharedWearable(incorrectForm)
 
   const capturePose = useCallback((position: TendonPosition) => {
     const normalized = trackedHandRef.current ? normalizeCapturedReferencePose(trackedHandRef.current) : null

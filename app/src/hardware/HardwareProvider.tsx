@@ -2,14 +2,14 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { MAX_RAW, NullDevice, SimulatedDevice, type BuzzPattern, type HardwareDevice, type HardwareMode, type HardwareStatus } from './device'
 import { useArduinoWearable, type ArduinoWearableState } from './useArduinoWearable'
 
+/** One shared sensor owner. A serial port can only be opened once, so every screen uses this connection. */
 const MODE_KEY = 'handrehab:v1:sensor-mode'
 
-function readMode(): HardwareMode {
+function readSimulated(): boolean {
   try {
-    const m = localStorage.getItem(MODE_KEY)
-    return m === 'simulated' ? 'simulated' : 'none'
+    return localStorage.getItem(MODE_KEY) === 'simulated'
   } catch {
-    return 'none'
+    return false
   }
 }
 
@@ -17,24 +17,32 @@ export interface HardwareContextValue {
   status: HardwareStatus
   mode: HardwareMode
   setMode: (mode: HardwareMode) => void
-  /** Listen to raw readings (0-1023). Returns a function that stops listening. */
+  reconnect: () => void
+  stale: boolean
+  connecting: boolean
+  arduinoSupported: boolean
+  /** Listen to normalized raw readings (0–1023). */
   subscribe: (listener: (raw: number) => void) => () => void
   buzz: (ms: number) => void
   pattern: (name: BuzzPattern) => void
-  /** True for a moment after a buzz, so the screen can flash the 📳 icon. */
   buzzing: boolean
-  /** Only the simulated sensor has a virtual squeeze. */
   setSqueeze?: (held: boolean) => void
-  /** Shared optional Web Serial wearable connection used by exercise and pinch flows. */
   wearable: ArduinoWearableState
+  /** Set by the exercise screen; only a confidently incorrect pose turns on the LED. */
+  setIncorrectForm: (wrong: boolean) => void
 }
 
 const HardwareContext = createContext<HardwareContextValue | null>(null)
 
 export function HardwareProvider({ children }: { children: ReactNode }) {
-  const [mode, setModeState] = useState<HardwareMode>(readMode)
+  const [simulated, setSimulated] = useState(readSimulated)
+  const [incorrectForm, setIncorrectForm] = useState(false)
   const [buzzing, setBuzzing] = useState(false)
-  const wearable = useArduinoWearable()
+  const wearable = useArduinoWearable({ incorrectForm })
+  const arduinoOn = wearable.status === 'connected'
+  const lastSource = useRef<'simulated' | 'arduino'>('simulated')
+  const wearableRef = useRef(wearable)
+  wearableRef.current = wearable
   const listeners = useRef(new Set<(raw: number) => void>())
   const deviceRef = useRef<HardwareDevice>(new NullDevice())
   const buzzTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -46,69 +54,78 @@ export function HardwareProvider({ children }: { children: ReactNode }) {
   }, [])
 
   useEffect(() => {
-    const device: HardwareDevice = mode === 'simulated' && wearable.status !== 'connected' ? new SimulatedDevice(flash) : new NullDevice()
+    if (!simulated) return
+    const device = new SimulatedDevice(flash)
     deviceRef.current = device
-    device.start((raw) => listeners.current.forEach((l) => l(raw)))
+    device.start((raw) => listeners.current.forEach((listener) => listener(raw)))
     return () => {
       device.stop()
       if (deviceRef.current === device) deviceRef.current = new NullDevice()
     }
-  }, [mode, flash, wearable.status])
+  }, [simulated, flash])
 
   useEffect(() => {
-    if (wearable.status !== 'connected' || wearable.readingIsStale || !wearable.reading) return
-    // The provider's existing pinch exercise expects the normalized 0–1023
-    // scale. The final JSON protocol supplies a percentage regardless of the
-    // board's native ADC resolution.
+    if (!arduinoOn || wearable.readingIsStale || !wearable.reading) return
+    // The pinch flow uses 0–1023 internally; the JSON protocol supplies a percentage.
     const raw = Math.round((wearable.reading.pressurePercent / 100) * MAX_RAW)
     listeners.current.forEach((listener) => listener(raw))
-  }, [wearable.reading, wearable.readingIsStale, wearable.status])
+  }, [arduinoOn, wearable.reading, wearable.readingIsStale])
 
   useEffect(() => () => {
     if (buzzTimer.current) clearTimeout(buzzTimer.current)
   }, [])
 
-  const setMode = useCallback((m: HardwareMode) => {
-    if (m === 'arduino') {
-      setModeState('arduino')
-      void wearable.connect()
-      return
-    }
-    void wearable.disconnect()
-    const next: HardwareMode = m === 'simulated' ? 'simulated' : 'none'
+  const setMode = useCallback((nextMode: HardwareMode) => {
+    const wantSimulated = nextMode === 'simulated'
     try {
-      localStorage.setItem(MODE_KEY, next)
+      localStorage.setItem(MODE_KEY, wantSimulated ? 'simulated' : 'none')
     } catch {
-      /* storage can be unavailable; the choice then lasts until the page reloads */
+      /* storage can be unavailable; the choice lasts until reload */
     }
-    setModeState(next)
-  }, [wearable.connect, wearable.disconnect])
+    setSimulated(wantSimulated)
+    if (nextMode === 'arduino') {
+      lastSource.current = 'arduino'
+      void wearableRef.current.connect()
+    } else {
+      if (wantSimulated) lastSource.current = 'simulated'
+      void wearableRef.current.disconnect()
+    }
+  }, [])
+
+  const reconnect = useCallback(() => {
+    if (lastSource.current === 'arduino') void wearableRef.current.connect()
+    else setMode('simulated')
+  }, [setMode])
 
   const subscribe = useCallback((listener: (raw: number) => void) => {
     listeners.current.add(listener)
-    return () => {
-      listeners.current.delete(listener)
-    }
+    return () => listeners.current.delete(listener)
   }, [])
 
   const buzz = useCallback((ms: number) => deviceRef.current.buzz(ms), [])
   const pattern = useCallback((name: BuzzPattern) => deviceRef.current.pattern(name), [])
   const setSqueeze = useCallback((held: boolean) => deviceRef.current.setSqueeze?.(held), [])
 
-  const value = useMemo<HardwareContextValue>(
-    () => ({
-      status: wearable.status === 'connected' ? 'connected' : mode === 'simulated' ? 'simulated' : 'none',
+  const value = useMemo<HardwareContextValue>(() => {
+    const status: HardwareStatus = arduinoOn ? 'connected' : simulated ? 'simulated' : 'none'
+    const mode: HardwareMode = arduinoOn || wearable.status === 'connecting' ? 'arduino' : simulated ? 'simulated' : 'none'
+    return {
+      status,
       mode,
       setMode,
+      reconnect,
+      stale: arduinoOn && wearable.readingIsStale,
+      connecting: wearable.status === 'connecting',
+      arduinoSupported: wearable.supported,
       subscribe,
       buzz,
       pattern,
       buzzing,
+      ...(status === 'simulated' ? { setSqueeze } : {}),
       wearable,
-      ...(mode === 'simulated' ? { setSqueeze } : {}),
-    }),
-    [mode, setMode, subscribe, buzz, pattern, buzzing, setSqueeze, wearable],
-  )
+      setIncorrectForm,
+    }
+  }, [arduinoOn, simulated, wearable, setMode, reconnect, subscribe, buzz, pattern, buzzing, setSqueeze])
 
   return <HardwareContext.Provider value={value}>{children}</HardwareContext.Provider>
 }
@@ -119,28 +136,27 @@ export function useHardware(): HardwareContextValue {
   return ctx
 }
 
-/** The settings control for no sensor, the simulator, or the optional Arduino wearable. */
+/** Bridges exercise form state to the shared wearable without opening a second serial port. */
+export function useSharedWearable(incorrectForm: boolean): ArduinoWearableState {
+  const { wearable, setIncorrectForm } = useHardware()
+  useEffect(() => {
+    setIncorrectForm(incorrectForm)
+  }, [incorrectForm, setIncorrectForm])
+  useEffect(() => () => setIncorrectForm(false), [setIncorrectForm])
+  return wearable
+}
+
 export function SensorControl() {
-  const { mode, setMode, buzzing } = useHardware()
+  const { mode, setMode, buzzing, arduinoSupported, connecting } = useHardware()
   return (
     <div className="flex items-center gap-2">
-      <span
-        className={`text-lg transition-opacity ${buzzing ? 'opacity-100' : 'opacity-0'}`}
-        role="status"
-        aria-label={buzzing ? 'Sensor is buzzing' : undefined}
-      >
-        📳
-      </span>
+      <span className={`text-lg transition-opacity ${buzzing ? 'opacity-100' : 'opacity-0'}`} role="status" aria-label={buzzing ? 'Sensor is buzzing' : undefined}>📳</span>
       <label className="flex items-center gap-2 text-sm font-semibold text-teal-900">
         Sensor
-        <select
-          className="rounded-lg bg-white px-2 py-1.5 text-sm font-medium text-slate-800 ring-1 ring-teal-900/20"
-          value={mode}
-          onChange={(e) => setMode(e.target.value as HardwareMode)}
-        >
+        <select className="rounded-lg bg-white px-2 py-1.5 text-sm font-medium text-slate-800 ring-1 ring-teal-900/20" value={mode} onChange={(event) => setMode(event.target.value as HardwareMode)}>
           <option value="none">None</option>
           <option value="simulated">Simulated</option>
-          <option value="arduino">Arduino USB</option>
+          <option value="arduino" disabled={!arduinoSupported}>{connecting ? 'Connecting Arduino…' : arduinoSupported ? 'Connect Arduino' : 'Arduino (needs Chrome or Edge)'}</option>
         </select>
       </label>
     </div>
