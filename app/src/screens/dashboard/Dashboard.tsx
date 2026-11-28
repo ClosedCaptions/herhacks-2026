@@ -15,7 +15,6 @@ import { DEMO_SCENARIOS, clearAll, getCheckIns, getCustomExercises, getSessions,
 import type { Session, Symptoms, TendonPosition } from '../../shared/types'
 import { CustomExercises } from './CustomExercises'
 import { EvaluateExercise } from './EvaluateExercise'
-import { MyRoutineCard, RoutineBuilder } from './RoutineBuilder'
 
 export interface DashboardProps {
   onStartSession?: () => void
@@ -114,8 +113,6 @@ export function Dashboard({ onStartSession, onFindCare }: DashboardProps) {
   const [checkIns, setCheckIns] = useState(() => getCheckIns())
   const [scenario, setScenario] = useState<DemoScenario>('improving')
   const [confirmClear, setConfirmClear] = useState(false)
-  const [builderOpen, setBuilderOpen] = useState(false)
-  const [routineVersion, setRoutineVersion] = useState(0)
 
   const refresh = () => {
     setSessions(getSessions())
@@ -224,22 +221,10 @@ export function Dashboard({ onStartSession, onFindCare }: DashboardProps) {
           <button className={`${primaryBtn} bg-orange-700 hover:bg-orange-800`} onClick={onStartSession}>
             Start a session
           </button>
-          <button className={secondaryBtn} onClick={() => setBuilderOpen(true)}>
-            Build my routine
-          </button>
           {demoLoader}
         </div>
       </section>
-      <MyRoutineCard version={routineVersion} onEdit={() => setBuilderOpen(true)} />
       <EvaluateExercise sessions={sessions} />
-      {builderOpen && (
-        <RoutineBuilder
-          onClose={() => {
-            setBuilderOpen(false)
-            setRoutineVersion((v) => v + 1)
-          }}
-        />
-      )}
       <CustomExercises />
       </div>
     )
@@ -255,9 +240,6 @@ export function Dashboard({ onStartSession, onFindCare }: DashboardProps) {
         <div className="flex flex-wrap gap-3">
           <button className={`${primaryBtn} bg-orange-700 hover:bg-orange-800`} onClick={onStartSession}>
             Start a session
-          </button>
-          <button className={secondaryBtn} onClick={() => setBuilderOpen(true)}>
-            Build my routine
           </button>
           {demoLoader}
           {confirmClear ? (
@@ -433,16 +415,7 @@ export function Dashboard({ onStartSession, onFindCare }: DashboardProps) {
         </>
       )}
 
-      <MyRoutineCard version={routineVersion} onEdit={() => setBuilderOpen(true)} />
       <EvaluateExercise sessions={sessions} />
-      {builderOpen && (
-        <RoutineBuilder
-          onClose={() => {
-            setBuilderOpen(false)
-            setRoutineVersion((v) => v + 1)
-          }}
-        />
-      )}
       <CustomExercises />
 
       <p className="px-2 text-base text-slate-600">

@@ -29,19 +29,3 @@ Total search time is capped at 8 s, then the saved file in `cache/` is returned.
 ## Refresh the saved demo results
 
     server\webrouter_service\.venv\Scripts\python server\webrouter_service\service.py --save "Waterloo, Ontario"
-
-## Exercise pictures
-
-`GET /exercise-images?q=hook fist hand exercise` searches the web through the same fallback chain, then reads each
-page's preview picture. The Node server exposes it as `POST /api/exercise-images`, and proxies a chosen picture through
-`GET /api/image-proxy?url=...` (public http/https images only) so it can be cropped in the browser.
-
-## Google Images for exercise pictures (optional)
-
-With these two lines in `app/.env` (then restart `npm run dev`), "Find online" shows the top Google Images results as
-Google ranks them. Without them it uses the WebRouter finder above.
-
-    GOOGLE_API_KEY=...   # Google Cloud console -> enable "Custom Search API" -> Credentials -> API key
-    GOOGLE_CSE_ID=...    # programmablesearchengine.google.com -> new engine, "Search the entire web", turn Image search ON
-
-The free tier allows 100 searches a day. If Google refuses a request, the app falls back to the WebRouter finder.
