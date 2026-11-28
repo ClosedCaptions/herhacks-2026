@@ -8,6 +8,7 @@ export function ArduinoWearablePanel({ wearable }: { wearable: ArduinoWearableSt
   const ledLabel = freshReading ? freshReading.led ? 'On · adjustment needed' : 'Off · form acceptable' : '—'
   const statusLabel = status === 'connected' ? 'Connected' : status === 'connecting' ? 'Connecting…' : status === 'error' ? 'Connection error' : 'Disconnected'
   const mpuLabel = status !== 'connected' ? 'Waiting for Arduino' : readingIsStale ? 'No recent reading' : mpuConnected ? 'Connected' : 'Unavailable'
+  const pressureOnlyFirmware = freshReading?.protocol === 'pressure-only'
 
   return (
     <section className="rounded-2xl bg-white px-4 py-3 shadow-sm ring-1 ring-teal-900/5" aria-label="Optional Arduino wearable">
@@ -25,6 +26,7 @@ export function ArduinoWearablePanel({ wearable }: { wearable: ArduinoWearableSt
         <div><p className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500">Form LED</p><p className="mt-1 text-xs font-semibold text-teal-950">{ledLabel}</p></div>
       </div>
       {(wearable.lastError || wearable.malformedMessages > 0) && <p className="mt-2 text-[11px] text-amber-700">{wearable.lastError ?? `${wearable.malformedMessages} malformed message${wearable.malformedMessages === 1 ? '' : 's'} ignored.`}</p>}
+      {pressureOnlyFirmware && <p className="mt-2 text-[11px] text-amber-700">Pressure-only firmware detected. This device is not sending MPU6050 telemetry, and its motor/BUZZ protocol cannot be controlled as a Form LED by this web interface.</p>}
       <p className="mt-2 text-[10px] text-slate-400">Pitch/roll are sensor orientation, not wrist angles. Pinch pressure is an uncalibrated demonstration, not a clinical grip-strength measurement.</p>
     </section>
   )

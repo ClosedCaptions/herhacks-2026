@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 export const ARDUINO_BAUD_RATE = 115200
+export const ARDUINO_ADC_RAW_MAX = 4095
 const READING_STALE_AFTER_MS = 1500
 
 export interface ArduinoReading {
+  protocol?: 'json' | 'pressure-only'
   mpuConnected: boolean
   pitch: number | null
   roll: number | null
@@ -62,6 +64,35 @@ export function isArduinoReading(value: unknown): value is ArduinoReading {
     && pressurePercent <= 100
     && typeof reading.led === 'boolean'
     && Number.isFinite(reading.timestamp)
+}
+
+/**
+ * Accept the documented JSON protocol and the current pressure-only prototype
+ * firmware, which emits one ESP32 ADC integer per line (for example `437\n`).
+ */
+export function parseArduinoLine(line: string, receivedAt = Date.now()): ArduinoReading | null {
+  const trimmed = line.trim()
+  if (!trimmed) return null
+
+  try {
+    const parsed: unknown = JSON.parse(trimmed)
+    if (isArduinoReading(parsed)) return { ...parsed, protocol: 'json' }
+  } catch {
+    // The pressure-only firmware is not JSON; try its numeric line format below.
+  }
+
+  const pressureRaw = Number(trimmed)
+  if (!Number.isFinite(pressureRaw) || pressureRaw < 0 || pressureRaw > ARDUINO_ADC_RAW_MAX) return null
+  return {
+    protocol: 'pressure-only',
+    mpuConnected: false,
+    pitch: null,
+    roll: null,
+    pressureRaw,
+    pressurePercent: Math.min(100, Math.max(0, (pressureRaw / ARDUINO_ADC_RAW_MAX) * 100)),
+    led: false,
+    timestamp: receivedAt,
+  }
 }
 
 export interface ArduinoWearableState {
@@ -151,8 +182,8 @@ export function useArduinoWearable({ incorrectForm = false }: { incorrectForm?: 
           const trimmed = line.trim()
           if (!trimmed) continue
           try {
-            const parsed: unknown = JSON.parse(trimmed)
-            if (!isArduinoReading(parsed)) throw new Error('Message failed the wearable schema check.')
+            const parsed = parseArduinoLine(trimmed)
+            if (!parsed) throw new Error('Message failed the wearable schema check.')
             setReading(parsed)
             setLastReadingAt(Date.now())
             setLastError(null)

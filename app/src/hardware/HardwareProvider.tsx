@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { NullDevice, SimulatedDevice, type BuzzPattern, type HardwareDevice, type HardwareMode, type HardwareStatus } from './device'
+import { MAX_RAW, NullDevice, SimulatedDevice, type BuzzPattern, type HardwareDevice, type HardwareMode, type HardwareStatus } from './device'
 import { useArduinoWearable, type ArduinoWearableState } from './useArduinoWearable'
 
 const MODE_KEY = 'handrehab:v1:sensor-mode'
@@ -57,7 +57,9 @@ export function HardwareProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (wearable.status !== 'connected' || wearable.readingIsStale || !wearable.reading) return
-    const raw = wearable.reading.pressureRaw
+    // The provider's existing pinch exercise expects the normalized 0–1023
+    // scale, while the ESP32 prototype reports a 0–4095 ADC value.
+    const raw = Math.round((wearable.reading.pressurePercent / 100) * MAX_RAW)
     listeners.current.forEach((listener) => listener(raw))
   }, [wearable.reading, wearable.readingIsStale, wearable.status])
 
