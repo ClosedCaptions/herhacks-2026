@@ -4,7 +4,10 @@ import express from 'express'
 
 const app = express()
 const port = Number(process.env.PORT ?? 8787)
-const MODEL = process.env.GEMINI_MODEL ?? 'gemini-3.8-flash'
+// Tried in order. 3.8-flash was often overloaded or very slow (up to 38 s), so prefer faster models.
+const MODELS = [process.env.GEMINI_MODEL, 'gemini-3.5-flash-lite', 'gemini-3.6-flash'].filter(
+  (m, i, all): m is string => !!m && all.indexOf(m) === i,
+)
 const apiKey = process.env.GEMINI_API_KEY?.trim()
 const ai = apiKey ? new GoogleGenAI({ apiKey }) : null
 
@@ -39,30 +42,27 @@ const weeklySchema = {
   required: ['headline', 'trends', 'focus_next_week'],
 }
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
-
-/** Retry quickly on temporary overload (503) or rate limit (429); the client gives up after 5 s. */
+/** Try each model in turn with a short timeout; the client gives up after 5 s. */
 async function generate(prompt: string, schema: object): Promise<Record<string, unknown>> {
   if (!ai) throw new Error('no-api-key')
   let lastError: unknown
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (const [i, model] of MODELS.entries()) {
     try {
       const response = await ai.models.generateContent({
-        model: MODEL,
+        model,
         contents: prompt,
         config: {
           systemInstruction: SYSTEM_PROMPT,
           responseMimeType: 'application/json',
           responseSchema: schema,
           temperature: 0.4,
+          abortSignal: AbortSignal.timeout(i === 0 ? 3000 : 2500),
         },
       })
       return JSON.parse(response.text ?? '{}')
     } catch (err) {
       lastError = err
-      const msg = err instanceof Error ? err.message : String(err)
-      if (!/"code":\s*(503|429)|UNAVAILABLE|RESOURCE_EXHAUSTED/.test(msg)) break
-      await sleep(600)
+      console.warn(`model ${model} failed: ${(err instanceof Error ? err.message : String(err)).slice(0, 120)}`)
     }
   }
   throw lastError
