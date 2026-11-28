@@ -43,7 +43,11 @@ const weeklySchema = {
 }
 
 /** Try each model in turn with a short timeout; the client gives up after 5 s. */
-async function generate(prompt: string, schema: object): Promise<Record<string, unknown>> {
+async function generate(
+  prompt: string | { role: 'user'; parts: object[] }[],
+  schema: object,
+  timeoutMs = 3000,
+): Promise<Record<string, unknown>> {
   if (!ai) throw new Error('no-api-key')
   let lastError: unknown
   for (const [i, model] of MODELS.entries()) {
@@ -56,7 +60,7 @@ async function generate(prompt: string, schema: object): Promise<Record<string, 
           responseMimeType: 'application/json',
           responseSchema: schema,
           temperature: 0.4,
-          abortSignal: AbortSignal.timeout(i === 0 ? 3000 : 2500),
+          abortSignal: AbortSignal.timeout(i === 0 ? timeoutMs : timeoutMs - 500),
         },
       })
       return JSON.parse(response.text ?? '{}')
@@ -121,6 +125,52 @@ app.post('/api/weekly', async (req, res) => {
     res.json({ ...out, source: 'gemini' })
   } catch (err) {
     console.error('weekly failed:', err instanceof Error ? err.message : err)
+    res.status(502).json({ error: 'AI request failed' })
+  }
+})
+
+const voiceSchema = {
+  type: Type.OBJECT,
+  properties: {
+    tingling: { type: Type.INTEGER, description: '0 (none) to 10 (worst)' },
+    numbness: { type: Type.INTEGER, description: '0 (none) to 10 (worst)' },
+    pain: { type: Type.INTEGER, description: '0 (none) to 10 (worst)' },
+    woke_at_night: { type: Type.BOOLEAN, description: 'Whether symptoms woke the speaker last night' },
+    notes: { type: Type.STRING, description: 'One short sentence summarising what the speaker said' },
+    confidence: { type: Type.NUMBER, description: '0 to 1: how sure you are that the numbers reflect what was said' },
+  },
+  required: ['tingling', 'numbness', 'pain', 'woke_at_night', 'notes', 'confidence'],
+}
+
+const VOICE_PROMPT =
+  'The attached audio is a person describing how their hands feel today (carpal tunnel symptoms). ' +
+  'Extract tingling, numbness and pain as whole numbers from 0 (none) to 10 (worst), and whether symptoms woke them last night. ' +
+  'Use only what they actually said. If a symptom was not mentioned, use 0 for it and lower your confidence. ' +
+  'If the audio is silent, unclear or unrelated, set confidence below 0.3. Do not diagnose or give advice.'
+
+// Raw audio body (webm/ogg/mp4). Never stored; only forwarded to Gemini.
+app.post('/api/checkin-voice', express.raw({ type: () => true, limit: '8mb' }), async (req, res) => {
+  const audio = req.body
+  if (!Buffer.isBuffer(audio) || audio.length < 500) return res.status(400).json({ error: 'audio required' })
+  if (!ai) return res.status(503).json({ error: 'AI not configured' })
+  const mimeType = (req.headers['content-type'] ?? 'audio/webm').split(';')[0].trim() || 'audio/webm'
+  try {
+    const out = await generate(
+      [{ role: 'user', parts: [{ text: VOICE_PROMPT }, { inlineData: { mimeType, data: audio.toString('base64') } }] }],
+      voiceSchema,
+      9000,
+    )
+    const n = (v: unknown) => Math.min(10, Math.max(0, Math.round(Number(v) || 0)))
+    res.json({
+      tingling: n(out.tingling),
+      numbness: n(out.numbness),
+      pain: n(out.pain),
+      woke_at_night: out.woke_at_night === true,
+      notes: typeof out.notes === 'string' ? out.notes : '',
+      confidence: Math.min(1, Math.max(0, Number(out.confidence) || 0)),
+    })
+  } catch (err) {
+    console.error('voice failed:', err instanceof Error ? err.message : err)
     res.status(502).json({ error: 'AI request failed' })
   }
 })
