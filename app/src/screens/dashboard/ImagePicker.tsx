@@ -15,16 +15,18 @@ interface Found {
   image_url: string
   page_url: string
   title: string
+  thumbnail?: string
 }
 
 interface SearchState {
   status: 'loading' | 'done' | 'error'
   images: Found[]
   provider?: string
+  checked?: boolean
 }
 
 const proxy = (url: string) => `/api/image-proxy?url=${encodeURIComponent(url)}`
-const PROVIDERS: Record<string, string> = { nimble: 'Nimble', 'exa-mcp': 'Exa', 'you-mcp': 'You.com', 'parallel-mcp': 'Parallel', tavily: 'Tavily' }
+const PROVIDERS: Record<string, string> = { google: 'Google Images', nimble: 'Nimble', 'exa-mcp': 'Exa', 'you-mcp': 'You.com', 'parallel-mcp': 'Parallel', tavily: 'Tavily' }
 
 const tabBtn = (active: boolean) =>
   `rounded-2xl px-5 py-3 text-lg font-semibold ring-2 focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-teal-700 ${
@@ -36,6 +38,7 @@ export function ImagePicker({ exerciseId, exerciseName, onClose, onSaved }: Imag
   const [tab, setTab] = useState<'online' | 'upload'>('online')
   const [search, setSearch] = useState<SearchState>({ status: 'loading', images: [] })
   const [cropSrc, setCropSrc] = useState<string | null>(null)
+  const [cropFallback, setCropFallback] = useState<string | undefined>()
   const [message, setMessage] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
   const blobUrl = useRef<string | null>(null)
@@ -53,7 +56,7 @@ export function ImagePicker({ exerciseId, exerciseName, onClose, onSaved }: Imag
         const images: Found[] = (Array.isArray(d.images) ? d.images : [])
           .filter((i: any) => typeof i?.image_url === 'string' && /^https?:\/\//.test(i.image_url))
           .slice(0, 12)
-        setSearch({ status: 'done', images, provider: typeof d.provider === 'string' ? d.provider : undefined })
+        setSearch({ status: 'done', images, provider: typeof d.provider === 'string' ? d.provider : undefined, checked: d.checked === true })
       })
       .catch(() => {
         if (!controller.signal.aborted) setSearch({ status: 'error', images: [] })
@@ -90,7 +93,7 @@ export function ImagePicker({ exerciseId, exerciseName, onClose, onSaved }: Imag
   return (
     <Modal title={cropSrc ? `Crop the picture for ${exerciseName}` : `Choose a picture for ${exerciseName}`} onClose={onClose}>
       {cropSrc ? (
-        <ImageCropper src={cropSrc} onCancel={() => setCropSrc(null)} onDone={save} />
+        <ImageCropper src={cropSrc} fallbackSrc={cropFallback} onCancel={() => setCropSrc(null)} onDone={save} />
       ) : (
         <>
           <div role="tablist" aria-label="Where to get the picture" className="flex flex-wrap gap-3">
@@ -104,7 +107,7 @@ export function ImagePicker({ exerciseId, exerciseName, onClose, onSaved }: Imag
 
           {tab === 'online' ? (
             <div role="tabpanel" id="panel-online" aria-labelledby="tab-online" className="mt-5">
-              {search.status === 'loading' && <p className="text-lg text-slate-700">Searching the web and checking the pictures. This takes about 10 seconds…</p>}
+              {search.status === 'loading' && <p className="text-lg text-slate-700">Searching for pictures. This can take up to 10 seconds…</p>}
               {search.status === 'error' && <p className="text-lg text-orange-900">The picture search is not available right now. You can upload a picture instead.</p>}
               {search.status === 'done' && !search.images.length && (
                 <p className="text-lg text-slate-700">No pictures were found. You can upload one instead.</p>
@@ -117,17 +120,23 @@ export function ImagePicker({ exerciseId, exerciseName, onClose, onSaved }: Imag
                       <li key={img.image_url}>
                         <button
                           type="button"
-                          onClick={() => setCropSrc(proxy(img.image_url))}
+                          onClick={() => {
+                            setCropFallback(img.thumbnail ? proxy(img.thumbnail) : undefined)
+                            setCropSrc(proxy(img.image_url))
+                          }}
                           className="block w-full overflow-hidden rounded-2xl bg-slate-100 ring-2 ring-teal-700/30 hover:ring-4 hover:ring-teal-700 focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-teal-700"
                           aria-label={`Use this picture: ${img.title}`}
                         >
-                          <img src={proxy(img.image_url)} alt="" loading="lazy" className="aspect-square w-full object-cover" />
+                          <img src={proxy(img.thumbnail ?? img.image_url)} alt="" loading="lazy" className="aspect-square w-full object-cover" />
                         </button>
                       </li>
                     ))}
                   </ul>
                   <p className="mt-3 text-sm text-slate-600">
-                    Found via Nimble WebRouter → {PROVIDERS[search.provider ?? ''] ?? search.provider ?? 'web search'}. AI keeps only clear pictures of a hand, so there may be just a few. Not what you want? Use the Upload tab. Pictures belong to their websites; use ones you are allowed to use.
+                    {search.provider === 'google'
+                      ? 'Top results from Google Images. '
+                      : `Found via Nimble WebRouter → ${PROVIDERS[search.provider ?? ''] ?? search.provider ?? 'web search'}. AI keeps only clear pictures of a hand, so there may be just a few. Not what you want? Use the Upload tab. `}
+                    Pictures belong to their websites; use ones you are allowed to use.
                   </p>
                 </>
               )}

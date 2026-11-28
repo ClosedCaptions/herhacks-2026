@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from 'react'
 export interface ImageCropperProps {
   /** Same-origin or blob/data URL (a cross-site URL would block the canvas). */
   src: string
+  /** Tried once if `src` fails to load (for example a smaller preview). */
+  fallbackSrc?: string
   onCancel: () => void
   /** Square JPEG data URL. */
   onDone: (dataUrl: string) => void
@@ -15,7 +17,8 @@ const btn =
   'rounded-2xl bg-white px-5 py-3 text-xl font-bold text-teal-900 ring-2 ring-teal-700/40 hover:bg-teal-50 focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-teal-700 disabled:opacity-40'
 
 /** Square crop: drag the picture or use the buttons, and zoom with the slider. */
-export function ImageCropper({ src, onCancel, onDone }: ImageCropperProps) {
+export function ImageCropper({ src, fallbackSrc, onCancel, onDone }: ImageCropperProps) {
+  const [current, setCurrent] = useState(src)
   const [size, setSize] = useState(320) // viewport side in CSS pixels
   const [natural, setNatural] = useState<{ w: number; h: number } | null>(null)
   const [failed, setFailed] = useState(false)
@@ -108,11 +111,16 @@ export function ImageCropper({ src, onCancel, onDone }: ImageCropperProps) {
         >
           <img
             ref={imgRef}
-            src={src}
+            src={current}
             alt=""
             draggable={false}
             onLoad={(e) => setNatural({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
-            onError={() => setFailed(true)}
+            onError={() => {
+              if (fallbackSrc && current !== fallbackSrc) {
+                setNatural(null)
+                setCurrent(fallbackSrc)
+              } else setFailed(true)
+            }}
             className="pointer-events-none absolute left-0 top-0 max-w-none select-none"
             style={{ width: drawW, height: drawH, transform: `translate(${pos.x}px, ${pos.y}px)` }}
           />

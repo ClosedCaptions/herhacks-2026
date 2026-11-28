@@ -423,6 +423,40 @@ interface FoundImage {
   image_url: string
   page_url: string
   title: string
+  /** Small preview, when the source gives one (Google does). */
+  thumbnail?: string
+}
+
+// Google Images through Google's official Programmable Search (Custom Search JSON API, image mode).
+// Needs GOOGLE_API_KEY and GOOGLE_CSE_ID in app/.env. Without them the WebRouter finder below is used.
+const GOOGLE_CSE_URL = process.env.GOOGLE_CSE_URL ?? 'https://www.googleapis.com/customsearch/v1'
+
+async function googleTopImages(q: string): Promise<FoundImage[] | null> {
+  const key = process.env.GOOGLE_API_KEY?.trim()
+  const cx = process.env.GOOGLE_CSE_ID?.trim()
+  if (!key || !cx) return null
+  try {
+    const url = `${GOOGLE_CSE_URL}?${new URLSearchParams({ key, cx, q, searchType: 'image', num: '10', safe: 'active' })}`
+    const r = await fetch(url, { signal: AbortSignal.timeout(8000) })
+    if (!r.ok) {
+      console.warn(`[google images] HTTP ${r.status}; using the WebRouter finder instead`)
+      return null
+    }
+    const data = (await r.json()) as { items?: { link?: string; title?: string; mime?: string; image?: { contextLink?: string; thumbnailLink?: string } }[] }
+    const isHttp = (u?: string): u is string => typeof u === 'string' && /^https?:\/\//i.test(u)
+    return (data.items ?? [])
+      .filter((i) => isHttp(i.link) && (!i.mime || /^image\/(jpeg|png|webp)$/.test(i.mime)))
+      .slice(0, 9)
+      .map((i) => ({
+        image_url: i.link!,
+        page_url: isHttp(i.image?.contextLink) ? i.image!.contextLink! : i.link!,
+        title: i.title ?? '',
+        ...(isHttp(i.image?.thumbnailLink) ? { thumbnail: i.image!.thumbnailLink } : {}),
+      }))
+  } catch (err) {
+    console.warn('[google images] failed:', err instanceof Error ? err.message : err)
+    return null
+  }
 }
 
 const imageRankSchema = {
@@ -503,6 +537,9 @@ app.post('/api/exercise-images', async (req, res) => {
   const q = typeof req.body?.q === 'string' ? req.body.q.replace(/[^\p{L}\p{N} .,'-]/gu, ' ').trim().slice(0, 80) : ''
   if (!q) return res.status(400).json({ error: 'q required' })
   const forceFail = typeof req.body?.force_fail === 'string' ? req.body.force_fail.replace(/[^a-z0-9,-]/gi, '').slice(0, 80) : ''
+  // Top Google Images results, in Google's order, when a key is configured.
+  const google = await googleTopImages(q)
+  if (google?.length) return res.json({ images: google, provider: 'google', attempts: [], attempt_details: [], checked: false })
   try {
     const r = await fetch(`${WR_URL}/exercise-images?q=${encodeURIComponent(q)}${forceFail ? `&force_fail=${encodeURIComponent(forceFail)}` : ''}`, {
       signal: AbortSignal.timeout(12000),
