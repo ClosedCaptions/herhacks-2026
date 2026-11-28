@@ -3,6 +3,8 @@ import { CheckIn } from './screens/checkin/CheckIn'
 import { Dashboard } from './screens/dashboard/Dashboard'
 import { Exercise } from './screens/exercise/Exercise'
 import { SessionComplete } from './screens/dashboard/SessionComplete'
+import { saveSession } from './data/storage'
+import type { SessionRecorder } from './data/sessionRecorder'
 import type { Session, Symptoms } from './shared/types'
 
 type Screen = 'dashboard' | 'pre-checkin' | 'exercise' | 'post-checkin' | 'complete'
@@ -25,15 +27,22 @@ function App() {
   const [screen, setScreen] = useState<Screen>('dashboard')
   const [symptomsBefore, setSymptomsBefore] = useState<Symptoms | null>(null)
   const [completedSession, setCompletedSession] = useState<Session | null>(null)
+  const [recorder, setRecorder] = useState<SessionRecorder | null>(null)
 
   const startSession = () => setScreen('pre-checkin')
   const submitPreCheckIn = (symptoms: Symptoms | null) => {
     setSymptomsBefore(symptoms)
     setScreen('exercise')
   }
-  const finishExercise = () => setScreen('post-checkin')
+  const finishExercise = (finished: SessionRecorder) => {
+    setRecorder(finished)
+    setScreen('post-checkin')
+  }
   const submitPostCheckIn = (symptomsAfter: Symptoms | null) => {
-    setCompletedSession(createSession(symptomsBefore, symptomsAfter))
+    // Log the real results (form score and angles per position). Skip saving an empty session.
+    const session = recorder ? recorder.build({ symptomsBefore, symptomsAfter }) : createSession(symptomsBefore, symptomsAfter)
+    if (session.positions.length) saveSession(session)
+    setCompletedSession(session)
     setScreen('complete')
   }
 

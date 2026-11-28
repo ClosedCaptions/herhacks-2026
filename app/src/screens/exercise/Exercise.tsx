@@ -3,6 +3,7 @@ import { Hand3DView, HandTrackingPreview, HandTubesView } from '../../tracking'
 import { HoldTimer, PositionStabilizer, SequenceCounter, classifyHand, positionLabel } from '../../tracking'
 import type { HandTrackingFrame, PositionClassification, TrackedHand } from '../../tracking'
 import type { TendonPosition } from '../../shared/types'
+import { SessionRecorder } from '../../data/sessionRecorder'
 
 const POSITIONS: TendonPosition[] = ['STRAIGHT', 'HOOK', 'FULL_FIST', 'TABLETOP', 'STRAIGHT_FIST']
 const POSITION_INSTRUCTIONS: Record<TendonPosition, string> = {
@@ -14,7 +15,8 @@ const POSITION_INSTRUCTIONS: Record<TendonPosition, string> = {
 }
 
 export interface ExerciseProps {
-  onComplete: () => void
+  /** Receives the recorder holding form scores and angles per position. */
+  onComplete: (recorder: SessionRecorder) => void
   onExit: () => void
   holdDurationMs?: number
   targetSequences?: number
@@ -33,6 +35,8 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
   const stabilizer = useRef(new PositionStabilizer(4))
   const holdTimer = useRef(new HoldTimer(holdDurationMs))
   const sequence = useRef(new SequenceCounter(POSITIONS))
+  const recorder = useRef(new SessionRecorder())
+  const lastFrameAt = useRef<number | null>(null)
 
   const target = POSITIONS[targetIndex]
 
@@ -49,6 +53,10 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
     }
 
     const result = classifyHand(hand, target)
+    const frameSeconds = lastFrameAt.current === null ? 0 : Math.min(0.2, Math.max(0, (frame.timestamp - lastFrameAt.current) / 1000))
+    lastFrameAt.current = frame.timestamp
+    // Log form for this position while the user is working on it (ignore frames far from the pose).
+    if (result.score >= 30) recorder.current.sample(target, result.score, result.angles.fingers, frameSeconds)
     const stablePosition = stabilizer.current.update(result.position)
     const isCorrect = stablePosition === target && result.position === target && result.score >= 58
     const hold = holdTimer.current.update(frame.timestamp, isCorrect)
@@ -58,6 +66,7 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
     if (hold.completed) {
       const next = sequence.current.completeCurrent(target)
       if (next.advanced) {
+        recorder.current.completeRep(target)
         holdTimer.current.reset()
         stabilizer.current.reset()
         setHoldProgress(0)
@@ -134,7 +143,7 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-white px-4 py-3 shadow-sm ring-1 ring-teal-900/5">
         <p className="text-xs text-slate-500">Prototype movement guidance — not a clinical measurement. Stop if you feel pain.</p>
-        <button type="button" className="rounded-xl bg-teal-800 px-4 py-2.5 text-sm font-bold text-white hover:bg-teal-900" onClick={onComplete}>Finish exercise</button>
+        <button type="button" className="rounded-xl bg-teal-800 px-4 py-2.5 text-sm font-bold text-white hover:bg-teal-900" onClick={() => onComplete(recorder.current)}>Finish exercise</button>
       </div>
     </section>
   )
