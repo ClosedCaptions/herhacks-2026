@@ -10,6 +10,12 @@ export interface HandTubesViewProps {
   hand: TrackedHand | null
   className?: string
   onUseFallback?: () => void
+  variant?: 'live' | 'reference' | 'ghost'
+  ghostHand?: TrackedHand | null
+  jointColors?: Partial<Record<number, string>>
+  replayToken?: number
+  replayFrom?: TrackedHand | null
+  onReplay?: () => void
 }
 
 const DEFAULT_SCALE = 8
@@ -73,15 +79,33 @@ function updatePalmGeometry(geometry: THREE.BufferGeometry, points: THREE.Vector
   geometry.computeVertexNormals()
 }
 
-function HandTubesModel({ hand }: { hand: TrackedHand }) {
+interface HandTubesModelProps {
+  hand: TrackedHand
+  variant: 'live' | 'reference' | 'ghost'
+  jointColors?: Partial<Record<number, string>>
+  replayToken?: number
+  replayFrom?: TrackedHand | null
+}
+
+function HandTubesModel({ hand, variant, jointColors, replayToken = 0, replayFrom }: HandTubesModelProps) {
   const segments = useRef<(THREE.Mesh | null)[]>([])
   const joints = useRef<(THREE.Mesh | null)[]>([])
   const smoothed = useRef<THREE.Vector3[]>([])
   const scale = useRef(DEFAULT_SCALE)
   const targets = useMemo(() => Array.from({ length: 21 }, () => new THREE.Vector3()), [])
   const palmGeometry = useMemo(() => createPalmGeometry(), [])
+  const replay = useRef<{ from: THREE.Vector3[]; startedAt: number } | null>(null)
 
   useEffect(() => () => palmGeometry.dispose(), [palmGeometry])
+
+  useEffect(() => {
+    if (!replayToken || !replayFrom) return
+    const source = replayFrom.worldLandmarks.length === 21 ? replayFrom.worldLandmarks : replayFrom.landmarks
+    const palmLength = source.length === 21 ? distance3D(source[0], source[9]) : 0
+    const replayScale = palmLength > 0.01 ? clamp(0.82 / palmLength, 6, 12) : DEFAULT_SCALE
+    replay.current = { from: source.map((point) => toScenePoint(point, replayScale)), startedAt: performance.now() }
+    smoothed.current = []
+  }, [replayToken, replayFrom])
 
   useFrame(() => {
     const landmarks = hand.worldLandmarks.length === 21 ? hand.worldLandmarks : hand.landmarks
@@ -89,13 +113,19 @@ function HandTubesModel({ hand }: { hand: TrackedHand }) {
     const targetScale = palmLength > 0.01 ? clamp(0.82 / palmLength, 6, 12) : DEFAULT_SCALE
     scale.current += (targetScale - scale.current) * SCALE_SMOOTHING
 
+    const now = performance.now()
+    const replayProgress = replay.current ? clamp((now - replay.current.startedAt) / 900, 0, 1) : 1
     for (let index = 0; index < 21; index += 1) {
       const source = landmarks[index]
       if (!source) continue
       const target = targets[index].copy(toScenePoint(source, scale.current))
-      const previous = smoothed.current[index] ?? target.clone()
-      smoothed.current[index] = previous.lerp(target, LANDMARK_SMOOTHING)
+      const desired = replay.current && replay.current.from[index]
+        ? replay.current.from[index].clone().lerp(target, replayProgress)
+        : target
+      const previous = smoothed.current[index] ?? desired.clone()
+      smoothed.current[index] = previous.lerp(desired, LANDMARK_SMOOTHING)
     }
+    if (replay.current && replayProgress >= 1) replay.current = null
     if (smoothed.current.length < 21) return
 
     updatePalmGeometry(palmGeometry, smoothed.current)
@@ -124,39 +154,56 @@ function HandTubesModel({ hand }: { hand: TrackedHand }) {
   return (
     <group>
       <mesh geometry={palmGeometry}>
-        <meshStandardMaterial color="#197f79" roughness={0.78} metalness={0.02} />
+        <meshStandardMaterial
+          color={variant === 'live' ? '#197f79' : variant === 'reference' ? '#78bcb1' : '#4dbeb2'}
+          roughness={0.8}
+          metalness={0.02}
+          transparent={variant !== 'live'}
+          opacity={variant === 'reference' ? 0.56 : variant === 'ghost' ? 0.18 : 1}
+          side={THREE.DoubleSide}
+        />
       </mesh>
       {HAND_CONNECTIONS.map(([start, end], index) => {
         const [startRadius, endRadius] = segmentRadii(start, end)
         return (
           <mesh key={`segment-${start}-${end}`} ref={(node) => { segments.current[index] = node }}>
             <cylinderGeometry args={[endRadius, startRadius, 1, 18, 4]} />
-            <meshStandardMaterial color="#258e86" roughness={0.74} metalness={0.02} />
+            <meshStandardMaterial
+              color={variant === 'live' ? '#258e86' : variant === 'reference' ? '#a8d7cf' : '#74d9cf'}
+              roughness={0.78}
+              metalness={0.02}
+              transparent={variant !== 'live'}
+              opacity={variant === 'reference' ? 0.62 : variant === 'ghost' ? 0.2 : 1}
+            />
           </mesh>
         )
       })}
       {Array.from({ length: 21 }, (_, index) => (
         <mesh key={`joint-${index}`} ref={(node) => { joints.current[index] = node }}>
           <sphereGeometry args={[index === 0 ? 0.075 : JOINT_INDICES.includes(index) ? 0.058 : 0.044, 18, 18]} />
-          <meshStandardMaterial color="#287f7a" roughness={0.7} metalness={0.02} />
+          <meshStandardMaterial
+            color={jointColors?.[index] ?? (variant === 'live' ? '#287f7a' : variant === 'reference' ? '#eff8ee' : '#9bf0e4')}
+            roughness={0.7}
+            metalness={0.02}
+            transparent={variant !== 'live'}
+            opacity={variant === 'reference' ? 0.78 : variant === 'ghost' ? 0.28 : 1}
+          />
         </mesh>
       ))}
     </group>
   )
 }
 
-function EmptyHandState() {
-  return <mesh><sphereGeometry args={[0.08, 16, 16]} /><meshStandardMaterial color="#52706d" transparent opacity={0.4} /></mesh>
-}
-
-export function HandTubesView({ hand, className = '', onUseFallback }: HandTubesViewProps) {
+export function HandTubesView({ hand, className = '', onUseFallback, variant = 'live', ghostHand, jointColors, replayToken = 0, replayFrom, onReplay }: HandTubesViewProps) {
   const [resetKey, setResetKey] = useState(0)
+  const isReference = variant === 'reference'
   return (
-    <section className={`rounded-3xl bg-white p-4 shadow-sm ring-1 ring-teal-900/5 sm:p-5 ${className}`} aria-label="Continuous 3D hand visualization">
+    <section className={`rounded-3xl bg-white p-4 shadow-sm ring-1 ring-teal-900/5 sm:p-5 ${className}`} aria-label={isReference ? 'Reference 3D hand visualization' : 'Continuous 3D hand visualization'}>
       <header className="flex items-center justify-between gap-3 px-1 pb-3">
-        <div><p className="text-xs font-bold uppercase tracking-[0.18em] text-teal-700">Motion map</p><p className="mt-1 text-base font-semibold text-teal-950">Digital hand</p></div>
+        <div><p className="text-xs font-bold uppercase tracking-[0.18em] text-teal-700">{isReference ? 'Target demonstration' : 'Motion map'}</p><p className="mt-1 text-base font-semibold text-teal-950">{isReference ? 'Reference hand' : 'Digital hand'}</p></div>
         <div className="flex items-center gap-2">
           {onUseFallback && <button type="button" className="rounded-lg px-3 py-2 text-xs font-semibold text-teal-800 ring-1 ring-teal-700/25 hover:bg-teal-50" onClick={onUseFallback}>Landmark fallback</button>}
+          {onReplay && <button type="button" className="rounded-lg px-3 py-2 text-xs font-semibold text-teal-800 ring-1 ring-teal-700/25 hover:bg-teal-50" onClick={onReplay}>Replay</button>}
           <button type="button" className="rounded-lg px-3 py-2 text-sm font-semibold text-teal-800 ring-1 ring-teal-700/25 hover:bg-teal-50" onClick={() => setResetKey((value) => value + 1)}>Reset view</button>
         </div>
       </header>
@@ -168,12 +215,13 @@ export function HandTubesView({ hand, className = '', onUseFallback }: HandTubes
           <directionalLight position={[2.5, 3.5, 4]} intensity={2.2} color="#fffaf0" />
           <directionalLight position={[-3, 1.5, -2]} intensity={1.1} color="#72d7c7" />
           <Grid position={[0, -1.08, 0]} args={[5, 5]} cellSize={0.25} cellThickness={0.4} cellColor="#2b5e60" sectionSize={1} sectionThickness={0.85} sectionColor="#4b8580" fadeDistance={4.5} fadeStrength={1.25} infiniteGrid />
-          {hand ? <HandTubesModel hand={hand} /> : <EmptyHandState />}
+          {hand && <HandTubesModel hand={hand} variant={variant} jointColors={jointColors} replayToken={replayToken} replayFrom={replayFrom} />}
+          {!isReference && ghostHand && <HandTubesModel hand={ghostHand} variant="ghost" />}
           <OrbitControls enablePan={false} enableDamping dampingFactor={0.08} minDistance={2.6} maxDistance={6.5} target={[0, 0.04, 0]} />
         </Canvas>
-        {!hand && <div className="pointer-events-none absolute inset-x-0 bottom-4 text-center text-sm text-teal-100/80">Waiting for a hand in the webcam view…</div>}
+        {!hand && !isReference && <div className="pointer-events-none absolute inset-x-0 bottom-4 text-center text-sm text-teal-100/80">Tracking paused — place one hand in the webcam view.</div>}
       </div>
-      <p className="px-1 pt-2 text-xs text-slate-500">Drag to orbit · Scroll to zoom · Live articulated hand</p>
+      <p className="px-1 pt-2 text-xs text-slate-500">Drag to orbit · Scroll to zoom · {isReference ? 'Follow the demonstrated position' : 'Live articulated hand'}</p>
     </section>
   )
 }

@@ -1,7 +1,7 @@
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Hand3DView, HandTrackingPreview, HandTubesView } from '../../tracking'
-import { HoldTimer, PositionStabilizer, SequenceCounter, classifyHand, positionLabel } from '../../tracking'
-import type { HandTrackingFrame, PositionClassification, TrackedHand } from '../../tracking'
+import { HoldTimer, PositionStabilizer, SequenceCounter, classifyHand, createReferenceHand, positionLabel } from '../../tracking'
+import type { HandTrackingFrame, Handedness, PositionClassification, TrackedHand } from '../../tracking'
 import type { TendonPosition } from '../../shared/types'
 
 const POSITIONS: TendonPosition[] = ['STRAIGHT', 'HOOK', 'FULL_FIST', 'TABLETOP', 'STRAIGHT_FIST']
@@ -26,20 +26,27 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
   const [analysis, setAnalysis] = useState<PositionClassification | null>(null)
   const [targetIndex, setTargetIndex] = useState(0)
   const [holdProgress, setHoldProgress] = useState(0)
+  const [positionHolds, setPositionHolds] = useState(0)
   const [repetitions, setRepetitions] = useState(0)
   const [completedSequences, setCompletedSequences] = useState(0)
   const [paused, setPaused] = useState(false)
+  const [handedness, setHandedness] = useState<Handedness>('Right')
+  const [ghostMode, setGhostMode] = useState(false)
+  const [replayToken, setReplayToken] = useState(0)
   const [renderer, setRenderer] = useState<'tubes' | 'landmarks'>('tubes')
   const stabilizer = useRef(new PositionStabilizer(4))
   const holdTimer = useRef(new HoldTimer(holdDurationMs))
   const sequence = useRef(new SequenceCounter(POSITIONS))
 
   const target = POSITIONS[targetIndex]
+  const referenceHand = useMemo(() => createReferenceHand(target, handedness), [target, handedness])
+  const replayFrom = useMemo(() => createReferenceHand('STRAIGHT', handedness), [handedness])
 
   const handleFrame = (frame: HandTrackingFrame) => {
     setHandsDetected(frame.hands.length)
     const hand = frame.hands[0] ?? null
     setTrackedHand(hand)
+    if (hand && hand.handedness !== 'Unknown') setHandedness(hand.handedness)
     if (!hand || paused) {
       stabilizer.current.reset()
       holdTimer.current.reset()
@@ -62,7 +69,8 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
         stabilizer.current.reset()
         setHoldProgress(0)
         setCompletedSequences(next.sequences)
-        setRepetitions((value) => value + 1)
+        setPositionHolds((value) => value + 1)
+        if (next.completedSequence) setRepetitions(next.sequences)
         setTargetIndex(next.index)
       }
     }
@@ -79,15 +87,19 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
   const trackingColour = !handsDetected ? 'bg-orange-400' : paused ? 'bg-amber-400' : 'bg-emerald-500'
   const detectedLabel = analysis ? positionLabel(analysis.position) : 'Unknown position'
   const feedback = analysis?.feedback ?? ['Place one hand in view to begin.']
+  const holdLabel = `${Math.round(holdProgress * holdDurationMs / 1000 * 10) / 10}s / ${holdDurationMs / 1000}s`
 
   return (
     <section className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p className="text-xs font-bold uppercase tracking-[0.18em] text-teal-700">Guided hand exercise</p>
+          <p className="text-xs font-bold uppercase tracking-[0.18em] text-teal-700">Guided hand exercise · {handedness} hand</p>
+          <h2 className="mt-1 text-2xl font-semibold tracking-tight text-teal-950">{positionLabel(target)}</h2>
           <p className="mt-1 text-sm text-slate-600">{POSITION_INSTRUCTIONS[target]}</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <div className="flex items-center gap-2 rounded-xl bg-teal-50 px-3 py-2 text-xs text-teal-900"><span>Form</span><strong>{analysis ? `${analysis.score}%` : '—'}</strong><span className="text-teal-700/50">·</span><span>Hold</span><strong>{holdLabel}</strong></div>
+          <label className="flex items-center gap-2 rounded-xl bg-white px-3 py-2 text-xs font-semibold text-teal-900 ring-1 ring-teal-700/20"><input type="checkbox" checked={ghostMode} onChange={(event) => setGhostMode(event.target.checked)} /> Ghost guide</label>
           <button type="button" className="rounded-xl bg-white px-3 py-2 text-sm font-semibold text-teal-900 ring-1 ring-teal-700/30 hover:bg-teal-50" onClick={togglePause}>
             {paused ? 'Resume' : 'Pause'}
           </button>
@@ -95,10 +107,10 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
         </div>
       </div>
 
-      <div className="grid items-start gap-4 xl:grid-cols-2">
+      <div className="grid items-start gap-3 xl:grid-cols-3">
         <HandTrackingPreview autoStart onFrame={handleFrame} jointColors={analysis?.jointColors} />
         {renderer === 'tubes' ? (
-          <HandTubesView hand={trackedHand} onUseFallback={() => setRenderer('landmarks')} />
+          <HandTubesView hand={trackedHand} ghostHand={ghostMode ? referenceHand : null} jointColors={analysis?.jointColors} onUseFallback={() => setRenderer('landmarks')} />
         ) : (
           <div className="space-y-2">
             <Hand3DView hand={trackedHand} />
@@ -111,6 +123,7 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
             </button>
           </div>
         )}
+        <HandTubesView hand={referenceHand} variant="reference" replayToken={replayToken} replayFrom={replayFrom} onReplay={() => setReplayToken((value) => value + 1)} />
       </div>
       <div className="grid gap-3 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-teal-900/5 md:grid-cols-[1.1fr_1fr_1.2fr]" aria-live="polite">
         <div>
@@ -129,7 +142,7 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
         <div>
           <div className="flex items-center gap-2"><span className={`h-2.5 w-2.5 rounded-full ${trackingColour}`} /><p className="text-sm font-semibold text-teal-950">{trackingLabel}</p></div>
           <ul className="mt-2 space-y-1 text-xs text-slate-600">{feedback.map((item) => <li key={item}>• {item}</li>)}</ul>
-          <p className="mt-2 text-[11px] text-slate-400">Repetitions {repetitions} · Sequence {Math.min(completedSequences + 1, targetSequences)} / {targetSequences}</p>
+          <p className="mt-2 text-[11px] text-slate-400">Repetitions {repetitions} · Position holds {positionHolds} · Sequence {Math.min(completedSequences + 1, targetSequences)} / {targetSequences}</p>
         </div>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-white px-4 py-3 shadow-sm ring-1 ring-teal-900/5">

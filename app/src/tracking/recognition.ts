@@ -1,7 +1,7 @@
 import { HAND_LANDMARK, distance3D } from './geometry'
 import { calculateFingerAngles, FINGER_ORDER } from './angleAnalysis'
 import type { TrackedHand } from './types'
-import type { AngleAnalysis, FingerJoint, JointRange, PositionAngleRanges, PositionClassification } from './exerciseTypes'
+import type { AngleAnalysis, FingerJoint, FingerName, JointRange, PositionAngleRanges, PositionClassification } from './exerciseTypes'
 import type { TendonPosition } from '../shared/types'
 
 export const POSITION_LABELS: Record<TendonPosition | 'UNKNOWN', string> = {
@@ -70,12 +70,19 @@ function makeFeedback(analysis: AngleAnalysis, target: TendonPosition, confidenc
   if (confidence >= 0.84) return [`Hold the ${POSITION_LABELS[target].toLowerCase()}.`]
   const feedback: string[] = []
   const ranges = PROVISIONAL_RANGES[target]
+  const fingerLabels: Record<FingerName, string> = {
+    index: 'index finger',
+    middle: 'middle finger',
+    ring: 'ring finger',
+    little: 'little finger',
+  }
+  const jointLabels: Record<FingerJoint, string> = { mcp: 'knuckle', pip: 'middle joint', dip: 'end joint' }
   for (const finger of FINGER_ORDER) {
     for (const joint of ['mcp', 'pip', 'dip'] as FingerJoint[]) {
       const value = analysis.fingers[finger][joint]
       const range = ranges[finger][joint]
       if (value == null || inRange(value, range)) continue
-      const name = `${finger} ${joint.toUpperCase()}`
+      const name = `${fingerLabels[finger]} ${jointLabels[joint]}`
       feedback.push(value < range.min ? `Gently bend your ${name}.` : `Straighten your ${name}.`)
     }
   }

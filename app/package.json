@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "concurrently -k \"vite\" \"tsx server/index.ts\"",
     "build": "tsc -b && vite build",
-    "test": "tsx src/tracking/phase3.test.ts",
+    "test": "tsx src/tracking/phase3.test.ts && tsx src/tracking/phase4.test.ts",
     "lint": "tsc -b --pretty false",
     "preview": "vite preview",
     "server": "tsx server/index.ts"
