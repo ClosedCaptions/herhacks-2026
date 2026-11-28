@@ -1,14 +1,19 @@
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import { HAND_CONNECTIONS } from './geometry'
 import { useHandTracking, type UseHandTrackingOptions } from './useHandTracking'
 
 export interface HandTrackingPreviewProps extends Omit<UseHandTrackingOptions, 'videoRef'> {
   className?: string
+  autoStart?: boolean
 }
 
-export function HandTrackingPreview({ className = '', ...options }: HandTrackingPreviewProps) {
+export function HandTrackingPreview({ className = '', autoStart = false, ...options }: HandTrackingPreviewProps) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const tracking = useHandTracking({ ...options, videoRef })
+
+  useEffect(() => {
+    if (autoStart) void tracking.start()
+  }, [autoStart, tracking.start])
 
   return (
     <section className={`space-y-3 ${className}`}>
