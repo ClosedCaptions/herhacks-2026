@@ -147,11 +147,14 @@ const VIEWS: Record<string, { label: string; cam: Vec }> = {
 }
 
 export interface DemoHandProps {
-  position: TendonPosition
+  /** One of the five built-in positions. */
+  position?: TendonPosition
+  /** Or a custom pose: bend angles in degrees plus a title and tip. */
+  custom?: { name: string; angles: { mcp: number; pip: number; dip: number }; tip: string }
   className?: string
 }
 
-export function DemoHand({ position, className = '' }: DemoHandProps) {
+export function DemoHand({ position, custom, className = '' }: DemoHandProps) {
   const [thresholds, setThresholds] = useState<Thresholds>(DEFAULT_THRESHOLDS)
   const [view, setView] = useState<keyof typeof VIEWS>('front')
   const [spin, setSpin] = useState(false)
@@ -165,9 +168,14 @@ export function DemoHand({ position, className = '' }: DemoHandProps) {
   }, [])
 
   const fingers = useMemo(() => {
-    const t = thresholds.positions[position]
+    if (custom) return posedFingers(custom.angles)
+    const t = thresholds.positions[position ?? 'STRAIGHT']
     return posedFingers({ mcp: exampleAngle(t.mcp), pip: exampleAngle(t.pip), dip: exampleAngle(t.dip) })
-  }, [thresholds, position])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [thresholds, position, custom?.angles.mcp, custom?.angles.pip, custom?.angles.dip])
+
+  const title = custom ? custom.name : NAMES[position ?? 'STRAIGHT']
+  const tip = custom ? custom.tip : TIPS[position ?? 'STRAIGHT']
 
   const chip = (active: boolean) =>
     `rounded-xl px-3 py-2 text-sm font-semibold ring-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 ${
@@ -179,8 +187,8 @@ export function DemoHand({ position, className = '' }: DemoHandProps) {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.18em] text-teal-700">Demo</p>
-          <p className="mt-1 text-lg font-semibold text-teal-950">Copy this: {NAMES[position]}</p>
-          <p className="mt-1 max-w-md text-sm text-slate-700">{TIPS[position]}</p>
+          <p className="mt-1 text-lg font-semibold text-teal-950">Copy this: {title}</p>
+          <p className="mt-1 max-w-md text-sm text-slate-700">{tip}</p>
         </div>
         <div className="flex flex-wrap gap-2" role="group" aria-label="Demo hand view">
           {Object.entries(VIEWS).map(([key, v]) => (
@@ -193,7 +201,7 @@ export function DemoHand({ position, className = '' }: DemoHandProps) {
           </button>
         </div>
       </div>
-      <div className="mt-3 h-72 overflow-hidden rounded-2xl bg-gradient-to-b from-teal-50 to-teal-100/60" role="img" aria-label={`3D model of a hand in the ${NAMES[position]} position. Drag to rotate.`}>
+      <div className="mt-3 h-72 overflow-hidden rounded-2xl bg-gradient-to-b from-teal-50 to-teal-100/60" role="img" aria-label={`3D model of a hand in the ${title} position. Drag to rotate.`}>
         <Canvas key={view} dpr={[1, 2]}>
           <PerspectiveCamera makeDefault position={VIEWS[view].cam} fov={38} />
           <ambientLight intensity={0.9} />

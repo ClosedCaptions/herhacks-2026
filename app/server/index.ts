@@ -249,6 +249,69 @@ app.post('/api/checkin-voice', express.raw({ type: () => true, limit: '8mb' }), 
   }
 })
 
+const poseSchema = {
+  type: Type.OBJECT,
+  properties: {
+    mcp: { type: Type.INTEGER, description: 'Average bend of the big knuckles (finger base joints), degrees 0-110, 0 = straight' },
+    pip: { type: Type.INTEGER, description: 'Average bend of the middle finger joints, degrees 0-120, 0 = straight' },
+    dip: { type: Type.INTEGER, description: 'Average bend of the fingertip joints, degrees 0-90, 0 = straight' },
+    confidence: { type: Type.NUMBER, description: '0 to 1: how clearly a hand pose is visible' },
+    description: { type: Type.STRING, description: 'One plain sentence describing the hand pose, no medical jargon' },
+    tip: { type: Type.STRING, description: 'One plain instruction for copying the pose' },
+    tip_big_knuckles: { type: Type.STRING, description: 'Short instruction shown when the big knuckles are off target, e.g. "Keep the base of your fingers straight"' },
+    tip_middle_joints: { type: Type.STRING, description: 'Short instruction shown when the middle joints are off target, e.g. "Curl the middle of your fingers a little more"' },
+    tip_fingertip_joints: { type: Type.STRING, description: 'Short instruction shown when the fingertip joints are off target, e.g. "Curl your fingertips down"' },
+  },
+  required: ['mcp', 'pip', 'dip', 'confidence', 'description', 'tip', 'tip_big_knuckles', 'tip_middle_joints', 'tip_fingertip_joints'],
+}
+
+const POSE_PROMPT = (name: string) =>
+  `The image shows a person's hand held in a hand-therapy exercise pose called "${name}". ` +
+  'Estimate the AVERAGE bend of the four fingers (index to little finger, ignore the thumb) at three joints, in degrees where 0 is fully straight and larger means more bent: ' +
+  'the big knuckles (where the fingers meet the hand), the middle joints, and the fingertip joints. ' +
+  'For reference: a flat open hand is about 0/0/0, a full fist is about 85/95/65, a hook pose is about 10/85/55, and a tabletop pose is about 85/10/10. ' +
+  'Use everyday words and avoid terms like MCP, PIP or DIP in the text fields. Do not diagnose or give medical advice. ' +
+  'If no hand is clearly visible, set confidence below 0.3.'
+
+// Raw image body (jpeg/png/webp). Forwarded to Gemini, never stored.
+app.post('/api/pose-from-image', express.raw({ type: () => true, limit: '6mb' }), async (req, res) => {
+  const image = req.body
+  if (!Buffer.isBuffer(image) || image.length < 500) return res.status(400).json({ error: 'image required' })
+  const mimeType = (req.headers['content-type'] ?? '').split(';')[0].trim()
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(mimeType)) return res.status(415).json({ error: 'use a jpeg, png or webp image' })
+  if (!ai) return res.status(503).json({ error: 'AI not configured' })
+  let rawName = String(req.headers['x-exercise-name'] ?? '')
+  try {
+    rawName = decodeURIComponent(rawName)
+  } catch {
+    // keep the raw header
+  }
+  const name = rawName.replace(/[^\p{L}\p{N} _.-]/gu, '').slice(0, 60) || 'custom pose'
+  try {
+    const out = await generate(
+      [{ role: 'user', parts: [{ text: POSE_PROMPT(name) }, { inlineData: { mimeType, data: image.toString('base64') } }] }],
+      poseSchema,
+      11000,
+    )
+    const deg = (v: unknown, max: number) => Math.min(max, Math.max(0, Math.round(Number(v) || 0)))
+    const str = (v: unknown) => (typeof v === 'string' ? v.slice(0, 300) : '')
+    res.json({
+      mcp: deg(out.mcp, 110),
+      pip: deg(out.pip, 120),
+      dip: deg(out.dip, 90),
+      confidence: Math.min(1, Math.max(0, Number(out.confidence) || 0)),
+      description: str(out.description),
+      tip: str(out.tip),
+      tip_big_knuckles: str(out.tip_big_knuckles),
+      tip_middle_joints: str(out.tip_middle_joints),
+      tip_fingertip_joints: str(out.tip_fingertip_joints),
+    })
+  } catch (err) {
+    console.error('pose failed:', err instanceof Error ? err.message : err)
+    res.status(502).json({ error: 'AI request failed' })
+  }
+})
+
 app.listen(port, () => {
   console.log(`HandRehab API listening on http://localhost:${port}`)
 })

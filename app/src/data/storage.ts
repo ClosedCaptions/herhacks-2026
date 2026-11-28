@@ -3,6 +3,7 @@ import type { PositionResult, Session, Symptoms, TendonPosition } from '../share
 const SESSIONS_KEY = 'handrehab:v1:sessions'
 const GOAL_KEY = 'handrehab:v1:goal'
 const CHECKINS_KEY = 'handrehab:v1:checkins'
+const CUSTOM_KEY = 'handrehab:v1:custom-exercises'
 
 export interface Goal {
   sessions_per_day: number
@@ -93,6 +94,41 @@ function dropCheckInsCoveredBy(session: Session): void {
   write(CHECKINS_KEY, kept)
 }
 
+// ---------- Custom exercises (made from a photo) ----------
+
+export interface CustomRule {
+  op: '<' | '>'
+  value: number
+}
+
+export interface CustomExercise {
+  id: string
+  name: string
+  createdAt: string
+  /** Average bend in degrees as read from the photo (0 = straight). */
+  angles: { mcp: number; pip: number; dip: number }
+  /** Target rules derived from the angles. */
+  rules: { mcp: CustomRule; pip: CustomRule; dip: CustomRule }
+  description: string
+  tip: string
+  jointTips: { mcp: string; pip: string; dip: string }
+  /** Small JPEG data URL (about 160 px) so the exercise is recognisable in the list. */
+  thumbnail?: string
+}
+
+export function getCustomExercises(): CustomExercise[] {
+  const data = read<CustomExercise[]>(CUSTOM_KEY)
+  return Array.isArray(data) ? data : []
+}
+
+export function saveCustomExercise(exercise: CustomExercise): void {
+  write(CUSTOM_KEY, [...getCustomExercises().filter((e) => e.id !== exercise.id), exercise])
+}
+
+export function deleteCustomExercise(id: string): void {
+  write(CUSTOM_KEY, getCustomExercises().filter((e) => e.id !== id))
+}
+
 // ---------- Goal ----------
 
 export function getGoal(): Goal {
@@ -112,6 +148,7 @@ export function clearAll(): void {
     localStorage.removeItem(SESSIONS_KEY)
     localStorage.removeItem(GOAL_KEY)
     localStorage.removeItem(CHECKINS_KEY)
+    localStorage.removeItem(CUSTOM_KEY)
   } catch {
     // ignore
   }

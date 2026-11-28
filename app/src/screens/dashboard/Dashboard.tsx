@@ -12,6 +12,7 @@ import {
 import { getSafetyFlag, getWeeklySummary, getWeeklySummaryAI, positionLabel, type WeeklySummary } from '../../coach/coach'
 import { DEMO_SCENARIOS, clearAll, getCheckIns, getSessions, loadDemoData, type DemoScenario } from '../../data/storage'
 import type { Session, Symptoms, TendonPosition } from '../../shared/types'
+import { CustomExercises } from './CustomExercises'
 import { ImportData } from './ImportData'
 
 export interface DashboardProps {
@@ -210,6 +211,7 @@ export function Dashboard({ onStartSession }: DashboardProps) {
         </div>
       </section>
       <ImportData sessions={sessions} onImported={refresh} />
+      <CustomExercises />
       </div>
     )
   }
@@ -375,6 +377,7 @@ export function Dashboard({ onStartSession }: DashboardProps) {
       )}
 
       <ImportData sessions={sessions} onImported={refresh} />
+      <CustomExercises />
 
       <p className="px-2 text-base text-slate-600">
         General exercise guidance only. Not medical advice. Talk to a doctor or hand therapist about your symptoms.

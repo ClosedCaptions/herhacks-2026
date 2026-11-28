@@ -1,35 +1,22 @@
 import { useEffect, useState } from 'react'
 import { getCoachFeedback, getSafetyFlag, positionLabel } from '../../coach/coach'
-import { DEFAULT_THRESHOLDS, checkPosition, hasAngles, loadThresholds, type JointCheck, type JointName, type JointStatus, type Rule, type Thresholds } from '../../coach/thresholds'
+import {
+  DEFAULT_THRESHOLDS,
+  JOINT_NAMES,
+  STATUS_TEXT,
+  aimText,
+  checkPosition,
+  directionText,
+  hasAngles,
+  loadThresholds,
+  type JointCheck,
+  type Thresholds,
+} from '../../coach/thresholds'
 import { getSessions } from '../../data/storage'
 import type { CoachFeedback, Session, Symptoms } from '../../shared/types'
 
 export interface SessionCompleteProps {
   session: Session
-}
-
-const STATUS_TEXT: Record<JointStatus, { icon: string; label: string; cls: string }> = {
-  ok: { icon: '✓', label: 'Good', cls: 'bg-teal-100 text-teal-950' },
-  close: { icon: '~', label: 'Almost there', cls: 'bg-amber-100 text-amber-950' },
-  off: { icon: '✕', label: 'Needs work', cls: 'bg-orange-100 text-orange-950' },
-}
-
-/** Plain names for the three finger joints. */
-const JOINT_NAMES: Record<JointName, { name: string; where: string }> = {
-  mcp: { name: 'Big knuckles', where: 'where your fingers meet your hand' },
-  pip: { name: 'Middle joints', where: 'the middle joint of each finger' },
-  dip: { name: 'Fingertip joints', where: 'the joint closest to your fingertip' },
-}
-
-/** What the user was aiming for, in words. */
-function aimText(r: Rule): string {
-  if (r.op === '<') return r.value <= 20 ? 'Aim: nearly straight' : `Aim: bend less than ${r.value}°`
-  return `Aim: bend more than ${r.value}°`
-}
-
-/** Whether the joint was bent too much or too little. */
-function directionText(value: number, r: Rule): string {
-  return r.op === '<' ? (value >= r.value ? 'Bent too much' : '') : value <= r.value ? 'Not bent enough' : ''
 }
 
 function summaryText(joints: JointCheck[]): string {

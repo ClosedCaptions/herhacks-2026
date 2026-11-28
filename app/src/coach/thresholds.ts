@@ -149,18 +149,65 @@ export function checkJoint(joint: JointName, value: number, rule: Rule, band: nu
   return { joint, value, rule, status, score: Math.round(score) }
 }
 
+export interface JointRules {
+  mcp: Rule
+  pip: Rule
+  dip: Rule
+}
+
+/** Scores averaged joint angles against any set of rules (built-in or custom exercise). */
+export function checkAgainst(
+  rules: JointRules,
+  rom: RangeOfMotion,
+  band: number,
+  cue: string | null = null,
+  dipExtraTolerance = 0,
+): PositionCheck {
+  const joints: JointCheck[] = [
+    checkJoint('mcp', rom.mcp, rules.mcp, band),
+    checkJoint('pip', rom.pip, rules.pip, band),
+    checkJoint('dip', rom.dip, rules.dip, band + dipExtraTolerance),
+  ]
+  const matchScore = Math.round(joints.reduce((n, j) => n + j.score, 0) / joints.length)
+  return { joints, matchScore, cue: joints.some((j) => j.status !== 'ok') ? cue : null }
+}
+
 /** Scores averaged joint angles for a position against the spreadsheet thresholds. */
 export function checkPosition(thresholds: Thresholds, position: TendonPosition, rom: RangeOfMotion): PositionCheck {
   const t = thresholds.positions[position]
-  const joints: JointCheck[] = [
-    checkJoint('mcp', rom.mcp, t.mcp, thresholds.closeBand),
-    checkJoint('pip', rom.pip, t.pip, thresholds.closeBand),
-    checkJoint('dip', rom.dip, t.dip, thresholds.closeBand + t.dipExtraTolerance),
-  ]
-  const matchScore = Math.round(joints.reduce((n, j) => n + j.score, 0) / joints.length)
-  return { joints, matchScore, cue: joints.some((j) => j.status !== 'ok') ? t.cue : null }
+  return checkAgainst(t, rom, thresholds.closeBand, t.cue, t.dipExtraTolerance)
+}
+
+/** Turns one measured bend (degrees) into a target rule, in the same style as the spreadsheet. */
+export function ruleFromAngle(angle: number): Rule {
+  return angle < 30 ? { op: '<', value: Math.max(20, Math.round(angle + 15)) } : { op: '>', value: Math.max(25, Math.round(angle - 20)) }
 }
 
 /** True when the angles look recorded (imported sessions store zeros). */
 export const hasAngles = (rom: RangeOfMotion | undefined): rom is RangeOfMotion =>
   !!rom && (rom.mcp > 0 || rom.pip > 0 || rom.dip > 0)
+
+// ---------- Plain-language wording (shared by the session summary and custom exercises) ----------
+
+export const JOINT_NAMES: Record<JointName, { name: string; where: string }> = {
+  mcp: { name: 'Big knuckles', where: 'where your fingers meet your hand' },
+  pip: { name: 'Middle joints', where: 'the middle joint of each finger' },
+  dip: { name: 'Fingertip joints', where: 'the joint closest to your fingertip' },
+}
+
+/** What the user is aiming for, in words. */
+export function aimText(r: Rule): string {
+  if (r.op === '<') return r.value <= 20 ? 'Aim: nearly straight' : `Aim: bend less than ${r.value}°`
+  return `Aim: bend more than ${r.value}°`
+}
+
+/** 'Bent too much', 'Not bent enough', or '' when the joint passes its rule. */
+export function directionText(value: number, r: Rule): string {
+  return r.op === '<' ? (value >= r.value ? 'Bent too much' : '') : value <= r.value ? 'Not bent enough' : ''
+}
+
+export const STATUS_TEXT: Record<JointStatus, { icon: string; label: string; cls: string }> = {
+  ok: { icon: '✓', label: 'Good', cls: 'bg-teal-100 text-teal-950' },
+  close: { icon: '~', label: 'Almost there', cls: 'bg-amber-100 text-amber-950' },
+  off: { icon: '✕', label: 'Needs work', cls: 'bg-orange-100 text-orange-950' },
+}
