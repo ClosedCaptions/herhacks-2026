@@ -6,6 +6,7 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js'
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { createAngleDrivenHand } from './referencePoses'
 import type { TrackedHand } from './types'
 
 const MODEL_URL = '/models/hand-posable.glb'
@@ -41,14 +42,20 @@ export const RIG_BONE_MAP = [
   { name: 'thumb_03_r', start: 3, end: 4 },
 ] as const
 
-function asPoints(hand: TrackedHand, mirrorLeft = true): THREE.Vector3[] {
+function asPoints(hand: TrackedHand): THREE.Vector3[] {
   const source = hand.worldLandmarks.length === 21 ? hand.worldLandmarks : hand.landmarks
-  const mirror = mirrorLeft && hand.handedness === 'Left'
   return source.map((point) => new THREE.Vector3(
-    -(mirror ? -point.x : point.x),
+    -point.x,
     -point.y,
     -point.z,
   ))
+}
+
+function alignPoseToPalm(source: THREE.Vector3[], targetPalm: THREE.Vector3[]): THREE.Vector3[] {
+  const sourceBasis = makeBasis(source[5].clone().sub(source[17]), source[9].clone().sub(source[0]))
+  const targetBasis = makeBasis(targetPalm[5].clone().sub(targetPalm[17]), targetPalm[9].clone().sub(targetPalm[0]))
+  const rotation = targetBasis.multiply(sourceBasis.clone().invert())
+  return source.map((point) => point.clone().sub(source[0]).applyQuaternion(rotation).add(targetPalm[0]))
 }
 
 function makeBasis(xAxis: THREE.Vector3, zAxis: THREE.Vector3): THREE.Quaternion {
@@ -119,10 +126,12 @@ function prepareRig(gltf: GLTF): RigState {
   }
 }
 
-function applyRestPose(rig: RigState, group: THREE.Group, hand: TrackedHand): void {
-  const mirrored = hand.handedness === 'Left'
+function applyRestPose(rig: RigState, group: THREE.Group): void {
   group.quaternion.identity()
-  group.scale.set(mirrored ? -rig.scale : rig.scale, rig.scale, rig.scale)
+  // Handedness is already represented by the landmark x-axis. Keep the GLB
+  // transform uniformly scaled; a second negative x scale mirrors the left
+  // hand twice and corrupts the rig's local axes.
+  group.scale.setScalar(rig.scale)
   group.position.set(-rig.center.x * group.scale.x, -rig.center.y * group.scale.y, -rig.center.z * group.scale.z)
   rig.root.quaternion.copy(rig.restRootQuaternion)
   rig.bones.forEach(({ bone }, index) => bone.quaternion.copy(rig.restBoneQuaternions[index]))
@@ -130,21 +139,25 @@ function applyRestPose(rig: RigState, group: THREE.Group, hand: TrackedHand): vo
 }
 
 function updateRig(rig: RigState, group: THREE.Group, hand: TrackedHand, variant: RiggedHandVariant, replayFrom?: THREE.Vector3[], replayProgress = 1): void {
-  const current = asPoints(hand)
+  const targetPalm = asPoints(hand)
+  const sourcePose = variant === 'live' ? createAngleDrivenHand(hand) : hand
+  const current = alignPoseToPalm(asPoints(sourcePose), targetPalm)
   const points = replayFrom && replayProgress < 1 ? blendPoints(replayFrom, current, replayProgress) : current
-  const targetAcross = points[5].clone().sub(points[17])
-  const targetForward = points[9].clone().sub(points[0])
+  const targetAcross = targetPalm[5].clone().sub(targetPalm[17])
+  const targetForward = targetPalm[9].clone().sub(targetPalm[0])
   const targetBasis = makeBasis(targetAcross, targetForward)
   const targetGroupQuaternion = targetBasis.multiply(rig.restBasis.clone().invert())
   group.quaternion.slerp(targetGroupQuaternion, MOTION_SMOOTHING)
-  const mirrored = hand.handedness === 'Left'
-  group.scale.set(mirrored ? -rig.scale : rig.scale, rig.scale, rig.scale)
+  group.scale.setScalar(rig.scale)
   group.position.set(-rig.center.x * group.scale.x, -rig.center.y * group.scale.y, -rig.center.z * group.scale.z)
 
   // The imported root is already in the model's bind orientation. The palm
   // orientation belongs to the outer group; keeping the root exact prevents
   // the bind pose from being applied a second time on every frame.
   rig.root.quaternion.copy(rig.restRootQuaternion)
+  // Never accumulate rotations from the previous frame. Start every update
+  // from the imported bind pose, then solve this frame's local rotations.
+  rig.bones.forEach(({ bone }, index) => bone.quaternion.copy(rig.restBoneQuaternions[index]))
   group.updateMatrixWorld(true)
   for (const { bone, start, end, restChildDirection, restLocalQuaternion } of rig.bones) {
     const parentQuaternion = bone.parent?.getWorldQuaternion(new THREE.Quaternion()) ?? new THREE.Quaternion()
@@ -197,7 +210,7 @@ function RiggedHandModel({ hand, variant, replayToken = 0, replayFrom, restPose 
   useFrame(() => {
     if (!group.current) return
     if (restPose) {
-      applyRestPose(rig, group.current, hand)
+      applyRestPose(rig, group.current)
       return
     }
     const progress = replay.current ? Math.min(1, (performance.now() - replay.current.startedAt) / 900) : 1

@@ -14,8 +14,12 @@ export const POSITION_LABELS: Record<TendonPosition | 'UNKNOWN', string> = {
 }
 
 export const PROVISIONAL_RANGES: Record<TendonPosition, PositionAngleRanges> = {
-  STRAIGHT: uniformRanges({ mcp: [0, 28], pip: [0, 28], dip: [0, 28] }),
-  HOOK: uniformRanges({ mcp: [0, 38], pip: [48, 125], dip: [30, 105] }),
+  // MCP flexion is measured against the wrist-to-MCP segment. Natural finger
+  // splay means an open hand is not perfectly collinear at every MCP, so the
+  // provisional MCP window is intentionally wider. PIP/DIP still distinguish
+  // an open hand from a hook.
+  STRAIGHT: uniformRanges({ mcp: [0, 65], pip: [0, 28], dip: [0, 28] }),
+  HOOK: uniformRanges({ mcp: [0, 65], pip: [48, 125], dip: [30, 105] }),
   FULL_FIST: uniformRanges({ mcp: [45, 125], pip: [72, 155], dip: [45, 125] }),
   TABLETOP: uniformRanges({ mcp: [38, 115], pip: [0, 35], dip: [0, 38] }),
   STRAIGHT_FIST: uniformRanges({ mcp: [28, 88], pip: [52, 140], dip: [32, 115] }),

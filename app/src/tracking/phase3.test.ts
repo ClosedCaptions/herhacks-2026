@@ -30,6 +30,7 @@ equal(calculateFingerAngles(straight.map((p, index) => index === 6 ? point(p.x, 
 const straightClassification = classifyHand(tracked(straight), 'STRAIGHT')
 equal(straightClassification.position, 'STRAIGHT')
 ok(straightClassification.score >= 58, 'straight fixture should meet the target threshold')
+equal(classifyHand(tracked(straight)).position, 'STRAIGHT', 'straight hand should classify independently of the selected target')
 equal(classifyHand(tracked(Array.from({ length: 21 }, () => point(0, 0, 0)))).position, 'UNKNOWN')
 
 const stabilizer = new PositionStabilizer(3)

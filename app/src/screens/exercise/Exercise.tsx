@@ -13,6 +13,8 @@ const POSITION_INSTRUCTIONS: Record<TendonPosition, string> = {
   STRAIGHT_FIST: 'Keep your fingers straight and fold them together from the knuckles.',
 }
 
+const DEBUG_FINGERS = ['index', 'middle', 'ring', 'little'] as const
+
 export interface ExerciseProps {
   onComplete: () => void
   onExit: () => void
@@ -34,6 +36,7 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
   const [replayToken, setReplayToken] = useState(0)
   const [renderer, setRenderer] = useState<'rigged' | 'tubes'>('rigged')
   const poseTestMode = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('poseTest')
+  const debugAngleMode = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('debugAngles')
   const stabilizer = useRef(new PositionStabilizer(4))
   const holdTimer = useRef(new HoldTimer(holdDurationMs))
   const sequence = useRef(new SequenceCounter(POSITIONS))
@@ -59,9 +62,21 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
       return
     }
 
-    const result = classifyHand(hand, target)
-    const stablePosition = stabilizer.current.update(result.position)
-    const isCorrect = stablePosition === target && result.position === target && result.score >= 58
+    // Keep recognition independent from the selected target. Passing the
+    // target into classifyHand asks for a target-fit score, but it must not
+    // overwrite the actual detected position shown to the patient.
+    const detected = classifyHand(hand)
+    const targetFit = classifyHand(hand, target)
+    const result: PositionClassification = {
+      ...targetFit,
+      position: detected.position,
+      confidence: detected.confidence,
+      angles: detected.angles,
+      feedback: targetFit.feedback,
+      jointColors: targetFit.jointColors,
+    }
+    const stablePosition = stabilizer.current.update(detected.position)
+    const isCorrect = stablePosition === target && detected.position === target && targetFit.score >= 58
     const hold = holdTimer.current.update(frame.timestamp, isCorrect)
     setAnalysis(result)
     setHoldProgress(hold.progress)
@@ -126,6 +141,8 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
       </div>
 
       {poseTestMode && <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-dashed border-orange-300 bg-orange-50 px-4 py-3 text-sm" aria-label="Temporary pose test controls"><span className="font-semibold text-orange-900">Pose test mode</span>{POSITIONS.map((position, index) => <button key={position} type="button" className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold ${index === targetIndex ? 'bg-orange-600 text-white' : 'bg-white text-orange-900 ring-1 ring-orange-300'}`} onClick={() => selectTestPose(index)}>{index + 1}. {position.replace('_', ' ')}</button>)}</div>}
+
+      {debugAngleMode && <div className="overflow-x-auto rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-4 text-xs text-slate-700" aria-label="Temporary joint angle debugging"><p className="font-semibold text-slate-900">Debug angles · included/raw → flexion</p><p className="mt-1 text-slate-500">MediaPipe world landmarks: 0° flexion is a straight joint; 180° is fully folded. MCP uses wrist → MCP → PIP, PIP uses MCP → PIP → DIP, DIP uses PIP → DIP → tip.</p><table className="mt-3 min-w-full text-left"><thead><tr className="border-b border-slate-200"><th className="py-1 pr-4">Finger</th><th className="py-1 pr-4">MCP</th><th className="py-1 pr-4">PIP</th><th className="py-1">DIP</th></tr></thead><tbody>{DEBUG_FINGERS.map((finger) => { const angles = analysis?.angles.fingers[finger]; const format = (value: number | null | undefined) => value == null ? '—' : `${Math.round(180 - value)}° → ${Math.round(value)}°`; return <tr key={finger} className="border-b border-slate-100"><th className="py-1 pr-4 capitalize">{finger}</th><td className="py-1 pr-4">{format(angles?.mcp)}</td><td className="py-1 pr-4">{format(angles?.pip)}</td><td className="py-1">{format(angles?.dip)}</td></tr> })}</tbody></table></div>}
 
       <div className="grid items-stretch gap-4 xl:grid-cols-3">
         <HandTrackingPreview autoStart onFrame={handleFrame} jointColors={analysis?.jointColors} />

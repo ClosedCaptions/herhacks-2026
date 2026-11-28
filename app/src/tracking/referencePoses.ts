@@ -1,5 +1,7 @@
 import type { HandPoint } from './geometry'
 import type { Handedness, TrackedHand } from './types'
+import { calculateFingerAngles } from './angleAnalysis'
+import type { FingerAngleSet } from './exerciseTypes'
 import type { TendonPosition } from '../shared/types'
 
 export interface ReferencePosePoint {
@@ -86,6 +88,46 @@ function makeCanonicalPose(position: TendonPosition): ReferencePosePoint[] {
   return points
 }
 
+function makeAngleDrivenPose(angles: FingerAngleSet): ReferencePosePoint[] {
+  const points = Array.from({ length: 21 }, () => point(0, 0, 0))
+  points[0] = point(0, 0, 0.02)
+  const fingers: (keyof FingerAngleSet)[] = ['index', 'middle', 'ring', 'little']
+
+  FINGER_CHAINS.forEach((chain, fingerIndex) => {
+    const baseX = FINGER_BASES[fingerIndex]
+    let current = point(baseX, FINGER_BASE_Y, 0)
+    points[chain[0]] = current
+    const straightHeading = (Math.atan2(baseX, -FINGER_BASE_Y) * 180) / Math.PI
+    const palmHeading = (Math.atan2(-baseX, -1) * 180) / Math.PI + 360
+    const finger = angles[fingers[fingerIndex]]
+    const mcp = Math.max(0, Math.min(120, finger.mcp ?? 0))
+    const pip = Math.max(0, Math.min(120, finger.pip ?? 0))
+    const dip = Math.max(0, Math.min(80, finger.dip ?? 0))
+    const isTabletop = mcp >= 38 && pip < 35 && dip < 38
+    const compactHeading = straightHeading + shortestAngleDelta(straightHeading, palmHeading) * 0.7 * (mcp / 120)
+    const headings = isTabletop ? [straightHeading, straightHeading, straightHeading] : [compactHeading, compactHeading, compactHeading]
+    const depthHeadings = isTabletop ? [mcp, mcp, mcp] : [0, pip, Math.min(160, pip + dip)]
+
+    ;[0, 1, 2].forEach((segmentIndex) => {
+      const radians = (headings[segmentIndex] * Math.PI) / 180
+      const depthRadians = (depthHeadings[segmentIndex] * Math.PI) / 180
+      const length = SEGMENT_LENGTHS[fingerIndex][segmentIndex]
+      current = point(
+        current.x + Math.sin(radians) * Math.cos(depthRadians) * length,
+        current.y - Math.cos(radians) * Math.cos(depthRadians) * length,
+        current.z + Math.sin(depthRadians) * length,
+      )
+      points[chain[segmentIndex + 1]] = current
+    })
+  })
+
+  const thumb = angles.index.mcp != null && angles.index.mcp > 70
+    ? [point(0.14, 0.01, 0.04), point(0.28, -0.08, 0.04), point(0.12, -0.25, 0.04), point(-0.02, -0.31, 0.04)]
+    : [point(0.14, 0.01, 0.04), point(0.30, -0.05, 0.04), point(0.40, -0.20, 0.04), point(0.43, -0.36, 0.04)]
+  ;[1, 2, 3, 4].forEach((index, offset) => { points[index] = thumb[offset] })
+  return points
+}
+
 export function getReferencePose(position: TendonPosition, handedness: Handedness = 'Right'): ReferencePosePoint[] {
   return makeCanonicalPose(position).map((landmark) => ({
     ...landmark,
@@ -101,6 +143,20 @@ export function createReferenceHand(position: TendonPosition, handedness: Handed
     worldLandmarks: landmarks as TrackedHand['worldLandmarks'],
     handedness,
     confidence: 1,
+  }
+}
+
+export function createAngleDrivenHand(hand: TrackedHand): TrackedHand {
+  const source = hand.worldLandmarks.length === 21 ? hand.worldLandmarks : hand.landmarks
+  const angles = calculateFingerAngles(source).fingers
+  const pose = makeAngleDrivenPose(angles).map((landmark) => ({
+    ...landmark,
+    x: hand.handedness === 'Left' ? -landmark.x : landmark.x,
+  }))
+  return {
+    ...hand,
+    landmarks: pose as unknown as TrackedHand['landmarks'],
+    worldLandmarks: pose as unknown as TrackedHand['worldLandmarks'],
   }
 }
 
