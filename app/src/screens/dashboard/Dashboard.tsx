@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
   CartesianGrid,
   Legend,
@@ -9,7 +9,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import { getSafetyFlag, getWeeklySummary, positionLabel } from '../../coach/coach'
+import { getSafetyFlag, getWeeklySummary, getWeeklySummaryAI, positionLabel, type WeeklySummary } from '../../coach/coach'
 import { clearAll, getSessions, loadDemoData } from '../../data/storage'
 import type { Session, Symptoms, TendonPosition } from '../../shared/types'
 
@@ -133,7 +133,19 @@ export function Dashboard({ onStartSession }: DashboardProps) {
     [sessions],
   )
 
-  const weekly = useMemo(() => getWeeklySummary(sessions), [sessions])
+  const templateWeekly = useMemo(() => getWeeklySummary(sessions), [sessions])
+  const [aiWeekly, setAiWeekly] = useState<WeeklySummary | null>(null)
+  useEffect(() => {
+    let cancelled = false
+    setAiWeekly(null)
+    getWeeklySummaryAI(sessions)
+      .then((w) => !cancelled && w.source === 'gemini' && setAiWeekly(w))
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [sessions])
+  const weekly = aiWeekly ?? templateWeekly
   const safety = useMemo(() => getSafetyFlag(sessions), [sessions])
   const streak = useMemo(() => computeStreak(sessions), [sessions])
   const latest = sessions[sessions.length - 1]
