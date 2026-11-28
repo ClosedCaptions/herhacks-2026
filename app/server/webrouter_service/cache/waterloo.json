@@ -1,0 +1,42 @@
+{
+  "city": "Waterloo, Ontario",
+  "results": [
+    {
+      "title": "Hand Therapy in Waterloo , ON",
+      "url": "https://mskcentre.ca/treatments/physiotherapy/hand-therapy/",
+      "snippet": "Recover from hand injuries with specialized hand therapy at MSK Centre in Waterloo , ON. >> Hand Therapy Hand Therapy # Hand Therapy ## What is Hand Therapy? Your Hand Therapist may help you recover from conditions such…"
+    },
+    {
+      "title": "About Us",
+      "url": "https://www.handworx.ca/about-us",
+      "snippet": "Handworx is a unique Physiotherapy Clinic for the assessment and treatment of your hands & wrists. We strive to provide the most effective and comprehensive care for all conditions affecting the hand and wrist for the K…"
+    },
+    {
+      "title": "Waterloo Sports Medicine Centre - RIM Park, Waterloo, ON - Physiotherapy",
+      "url": "https://painhero.ca/clinic/waterloo-sports-medicine-centre-rim-park/",
+      "snippet": "Based in Waterloo, ON, Waterloo Sports Medicine Centre - RIM Park provides Physiotherapy & Massage Therapy to residents across the greater Waterloo region. Contact Waterloo Sports Medicine Centre - RIM Park to book an a…"
+    },
+    {
+      "title": "Hulo Physiotherapy",
+      "url": "https://www.hulophysio.ca/",
+      "snippet": "# HULO PHYSIO ## HAND & UPPER LIMB OTTAWA PHYSIOTHERAPY ## Helping you recover from your upper extremity injuries Owned and operated by a Certified Hand Therapist, we are a physiotherapy service dedicated to helping you…"
+    },
+    {
+      "title": "Carpal Tunnel Syndrome: Symptoms, Causes, and How Physiotherapy Can Help",
+      "url": "https://www.wsm.ca/post/carpal-tunnel-syndrome-symptoms-causes-and-how-physiotherapy-can-help",
+      "snippet": "top of page Search # Carpal Tunnel Syndrome: Symptoms, Causes, and How Physiotherapy Can Help **Reviewed by the Physiotherapy Team at Waterloo Sports Medicine Centre** Experiencing numbness, tingling, or pain in your ha…"
+    }
+  ],
+  "provider": "nimble",
+  "attempts": [
+    "nimble"
+  ],
+  "attempt_details": [
+    {
+      "provider": "nimble",
+      "ok": true
+    }
+  ],
+  "cached": false,
+  "saved_at": "2026-11-28"
+}

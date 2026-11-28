@@ -1,5 +1,7 @@
 import 'dotenv/config'
 import { GoogleGenAI, Type } from '@google/genai'
+import { spawn, type ChildProcess } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import express from 'express'
@@ -336,6 +338,84 @@ app.post('/api/pose-from-image', express.raw({ type: () => true, limit: '6mb' })
   }
 })
 
+// ---------- Find care near me: Nimble WebRouter (Python service on :8788) ----------
+
+const WR_DIR = fileURLToPath(new URL('./webrouter_service/', import.meta.url))
+const WR_PORT = Number(process.env.WEBROUTER_PORT ?? 8788)
+const WR_URL = `http://127.0.0.1:${WR_PORT}`
+let wrProcess: ChildProcess | null = null
+
+function startWebRouter() {
+  const venvPython = process.platform === 'win32' ? `${WR_DIR}.venv/Scripts/python.exe` : `${WR_DIR}.venv/bin/python3`
+  const candidates = existsSync(venvPython) ? [venvPython] : process.platform === 'win32' ? ['py', 'python'] : ['python3', 'python']
+  const warn = (why: string) =>
+    console.warn(`[webrouter] ${why} Find-care will use saved results. Setup: see server/webrouter_service/README.md`)
+  const tryStart = (i: number) => {
+    if (i >= candidates.length) return warn('Python was not found.')
+    const args = candidates[i] === 'py' ? ['-3.11', 'service.py'] : ['service.py']
+    const child = spawn(candidates[i], args, { cwd: WR_DIR, env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8', WEBROUTER_WATCH_STDIN: '1' } })
+    child.stdin.on('error', () => undefined)
+    child.on('error', () => tryStart(i + 1)) // e.g. ENOENT: try the next candidate
+    child.stdout.on('data', (d) => String(d).split(/\r?\n/).filter(Boolean).forEach((l) => console.log(`[webrouter] ${l}`)))
+    child.stderr.on('data', (d) => String(d).split(/\r?\n/).filter(Boolean).forEach((l) => console.log(`[webrouter] ${l}`)))
+    child.on('exit', (code) => {
+      if (wrProcess === child) wrProcess = null
+      if (code) warn(`The service stopped (exit ${code}). Did you run pip install -r requirements.txt in the venv?`)
+    })
+    wrProcess = child
+  }
+  if (!existsSync(`${WR_DIR}service.py`)) return warn('service.py is missing.')
+  tryStart(0)
+}
+
+function stopWebRouter() {
+  wrProcess?.kill()
+  wrProcess = null
+}
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () => (stopWebRouter(), process.exit(0)))
+process.on('exit', stopWebRouter)
+
+const cacheSlug = (city: string) => city.split(',')[0].trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'waterloo'
+
+/** Saved results for the city, or the Waterloo demo file (flagged so the UI can say so). */
+async function readClinicCache(city: string): Promise<Record<string, unknown>> {
+  for (const [name, sameCity] of [[cacheSlug(city), true], ['waterloo', false]] as const) {
+    try {
+      const data = JSON.parse(await readFile(`${WR_DIR}cache/${name}.json`, 'utf8'))
+      return {
+        ...data,
+        cached: true,
+        requested_city: city,
+        ...(sameCity ? {} : { note: `No saved results for ${city}; showing saved results for ${data.city ?? 'Waterloo, Ontario'}.` }),
+      }
+    } catch {
+      // try the next file
+    }
+  }
+  return { results: [], provider: 'none', attempts: [], attempt_details: [], cached: true, city }
+}
+
+const cleanCity = (v: unknown) => (typeof v === 'string' ? v.replace(/[^\p{L}\p{N} ,.'-]/gu, '').trim().slice(0, 80) : '') || 'Waterloo, Ontario'
+
+app.get('/api/clinics-cache', async (req, res) => {
+  res.json(await readClinicCache(cleanCity(req.query.city)))
+})
+
+app.post('/api/clinics', async (req, res) => {
+  const city = cleanCity(req.body?.city)
+  const forceFail = typeof req.body?.force_fail === 'string' ? req.body.force_fail.replace(/[^a-z0-9,-]/gi, '').slice(0, 80) : ''
+  try {
+    const url = `${WR_URL}/clinics?city=${encodeURIComponent(city)}${forceFail ? `&force_fail=${encodeURIComponent(forceFail)}` : ''}`
+    const r = await fetch(url, { signal: AbortSignal.timeout(9500) })
+    if (!r.ok) throw new Error(`HTTP ${r.status}`)
+    res.json(await r.json())
+  } catch {
+    // Service down, slow or not installed: serve the saved file.
+    res.json(await readClinicCache(city))
+  }
+})
+
 app.listen(port, () => {
   console.log(`HandRehab API listening on http://localhost:${port}`)
+  startWebRouter()
 })

@@ -13,6 +13,7 @@ import {
   type Thresholds,
 } from '../../coach/thresholds'
 import { customExerciseId } from '../../data/customSession'
+import { FindCare } from './FindCare'
 import { getCustomExercises, getSessions } from '../../data/storage'
 import type { CoachFeedback, Session, Symptoms } from '../../shared/types'
 
@@ -209,6 +210,7 @@ export function SessionComplete({ session }: SessionCompleteProps) {
         <div role="note" className="rounded-3xl border-2 border-orange-400 bg-orange-50 p-6 sm:p-8">
           <h3 className="text-xl font-semibold text-orange-900">Worth a conversation with a professional</h3>
           <p className="mt-2 text-lg text-orange-950">{safety}</p>
+          <FindCare compact />
         </div>
       )}
 

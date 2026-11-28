@@ -1,0 +1,31 @@
+# WebRouter service (Find care near me)
+
+Looks up hand therapists and physiotherapy clinics with Nimble's WebRouter
+(<https://github.com/Nimbleway/webrouter>). Needs Python 3.11 or newer.
+
+## One-time setup (from the `app/` folder)
+
+Windows (PowerShell):
+
+    py -3.11 -m venv server\webrouter_service\.venv
+    server\webrouter_service\.venv\Scripts\python -m pip install -r server\webrouter_service\requirements.txt
+
+macOS / Linux:
+
+    python3 -m venv server/webrouter_service/.venv
+    server/webrouter_service/.venv/bin/python -m pip install -r server/webrouter_service/requirements.txt
+
+Then `npm run dev` starts the service automatically (log lines start with `[webrouter]`).
+If Python or the venv is missing, the app still works and shows the saved results.
+
+## Keys (optional)
+
+No key is needed: WebRouter uses Nimble's keyless tier. For full Nimble access, put
+`NIMBLE_API_KEY=...` in `app/.env`. Adding `TAVILY_API_KEY=...` puts Tavily second in the fallback chain.
+
+Fallback chain: nimble -> tavily (if keyed) -> exa-mcp -> you-mcp -> parallel-mcp (keyless).
+Total search time is capped at 8 s, then the saved file in `cache/` is returned.
+
+## Refresh the saved demo results
+
+    server\webrouter_service\.venv\Scripts\python server\webrouter_service\service.py --save "Waterloo, Ontario"

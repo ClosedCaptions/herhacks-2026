@@ -15,6 +15,7 @@ import { DEMO_SCENARIOS, clearAll, getCheckIns, getCustomExercises, getSessions,
 import type { Session, Symptoms, TendonPosition } from '../../shared/types'
 import { CustomExercises } from './CustomExercises'
 import { EvaluateExercise } from './EvaluateExercise'
+import { FindCare } from './FindCare'
 
 export interface DashboardProps {
   onStartSession?: () => void
@@ -223,6 +224,9 @@ export function Dashboard({ onStartSession }: DashboardProps) {
         </div>
       </section>
       <EvaluateExercise sessions={sessions} />
+      <section className="rounded-3xl bg-white p-6 shadow-sm ring-1 ring-teal-900/5 sm:p-8">
+        <FindCare />
+      </section>
       <CustomExercises />
       </div>
     )
@@ -264,6 +268,7 @@ export function Dashboard({ onStartSession }: DashboardProps) {
         <div role="note" className="rounded-3xl border-2 border-orange-400 bg-orange-50 p-6">
           <h3 className="text-xl font-semibold text-orange-900">Worth a conversation with a professional</h3>
           <p className="mt-1 text-lg text-orange-950">{safety}</p>
+          <FindCare compact />
         </div>
       )}
 
@@ -405,6 +410,9 @@ export function Dashboard({ onStartSession }: DashboardProps) {
       )}
 
       <EvaluateExercise sessions={sessions} />
+      <section className="rounded-3xl bg-white p-6 shadow-sm ring-1 ring-teal-900/5 sm:p-8">
+        <FindCare />
+      </section>
       <CustomExercises />
 
       <p className="px-2 text-base text-slate-600">
