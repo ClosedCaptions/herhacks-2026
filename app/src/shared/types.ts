@@ -1,0 +1,54 @@
+export type TendonPosition =
+  | 'STRAIGHT'
+  | 'HOOK'
+  | 'FULL_FIST'
+  | 'TABLETOP'
+  | 'STRAIGHT_FIST'
+
+export interface Symptoms {
+  tingling: number
+  numbness: number
+  pain: number
+  wokeAtNight: boolean
+}
+
+export interface RangeOfMotion {
+  mcp: number
+  pip: number
+  dip: number
+}
+
+export interface GripReading {
+  maximumKg: number
+  averageKg?: number
+}
+
+export interface PositionResult {
+  position: TendonPosition
+  repetitions: number
+  durationSeconds: number
+  formScore: number
+  rangeOfMotion: RangeOfMotion
+}
+
+export interface Session {
+  id: string
+  completedAt: string
+  durationSeconds: number
+  repetitions: number
+  formScore: number
+  positions: PositionResult[]
+  symptomsBefore?: Symptoms
+  symptomsAfter?: Symptoms
+  grip?: GripReading
+  source?: 'actual' | 'demo'
+}
+
+export interface CoachFeedback {
+  summary: string
+  win: string
+  focus_next: string
+  symptom_trend: string
+  encouragement: string
+  source: 'gemini' | 'template'
+}

@@ -1,0 +1,47 @@
+import { useState } from 'react'
+import { CheckIn } from './screens/checkin/CheckIn'
+import { Dashboard } from './screens/dashboard/Dashboard'
+
+type Screen = 'dashboard' | 'checkin'
+
+function App() {
+  const [screen, setScreen] = useState<Screen>('dashboard')
+
+  return (
+    <div className="min-h-screen bg-[#f5fbfa]">
+      <header className="border-b border-teal-900/10 bg-white/80">
+        <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-5">
+          <div>
+            <p className="text-xl font-bold tracking-tight text-teal-950">HandRehab</p>
+            <p className="text-sm text-slate-500">A gentle movement practice companion</p>
+          </div>
+          <nav className="flex gap-2" aria-label="Primary navigation">
+            <button
+              className="rounded-lg px-4 py-2 text-sm font-semibold text-teal-800 hover:bg-teal-50"
+              onClick={() => setScreen('dashboard')}
+            >
+              Dashboard
+            </button>
+            <button
+              className="rounded-lg px-4 py-2 text-sm font-semibold text-teal-800 hover:bg-teal-50"
+              onClick={() => setScreen('checkin')}
+            >
+              Check in
+            </button>
+          </nav>
+        </div>
+      </header>
+      <main className="mx-auto max-w-6xl px-6 py-12">
+        <div className="mb-10 max-w-2xl">
+          <p className="text-sm font-semibold uppercase tracking-[0.2em] text-orange-600">HandRehab</p>
+          <h1 className="mt-3 text-4xl font-semibold tracking-tight text-teal-950 sm:text-5xl">
+            Build a steady, comfortable practice.
+          </h1>
+        </div>
+        {screen === 'dashboard' ? <Dashboard onStartSession={() => setScreen('checkin')} /> : <CheckIn title="Before you begin" onSubmit={() => setScreen('dashboard')} />}
+      </main>
+    </div>
+  )
+}
+
+export default App
