@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getCoachFeedback, getSafetyFlag, positionLabel } from '../../coach/coach'
-import { DEFAULT_THRESHOLDS, checkPosition, hasAngles, loadThresholds, type JointStatus, type Rule, type Thresholds } from '../../coach/thresholds'
+import { DEFAULT_THRESHOLDS, checkPosition, hasAngles, loadThresholds, type JointCheck, type JointName, type JointStatus, type Rule, type Thresholds } from '../../coach/thresholds'
 import { getSessions } from '../../data/storage'
 import type { CoachFeedback, Session, Symptoms } from '../../shared/types'
 
@@ -9,12 +9,36 @@ export interface SessionCompleteProps {
 }
 
 const STATUS_TEXT: Record<JointStatus, { icon: string; label: string; cls: string }> = {
-  ok: { icon: '✓', label: 'in target', cls: 'bg-teal-100 text-teal-950' },
-  close: { icon: '~', label: 'close', cls: 'bg-amber-100 text-amber-950' },
-  off: { icon: '✕', label: 'off target', cls: 'bg-orange-100 text-orange-950' },
+  ok: { icon: '✓', label: 'Good', cls: 'bg-teal-100 text-teal-950' },
+  close: { icon: '~', label: 'Almost there', cls: 'bg-amber-100 text-amber-950' },
+  off: { icon: '✕', label: 'Needs work', cls: 'bg-orange-100 text-orange-950' },
 }
 
-const ruleText = (r: Rule) => `${r.op} ${r.value}°`
+/** Plain names for the three finger joints. */
+const JOINT_NAMES: Record<JointName, { name: string; where: string }> = {
+  mcp: { name: 'Big knuckles', where: 'where your fingers meet your hand' },
+  pip: { name: 'Middle joints', where: 'the middle joint of each finger' },
+  dip: { name: 'Fingertip joints', where: 'the joint closest to your fingertip' },
+}
+
+/** What the user was aiming for, in words. */
+function aimText(r: Rule): string {
+  if (r.op === '<') return r.value <= 20 ? 'Aim: nearly straight' : `Aim: bend less than ${r.value}°`
+  return `Aim: bend more than ${r.value}°`
+}
+
+/** Whether the joint was bent too much or too little. */
+function directionText(value: number, r: Rule): string {
+  return r.op === '<' ? (value >= r.value ? 'Bent too much' : '') : value <= r.value ? 'Not bent enough' : ''
+}
+
+function summaryText(joints: JointCheck[]): string {
+  const bad = joints.filter((j) => j.status !== 'ok')
+  if (!bad.length) return 'All parts of your fingers were in the right position.'
+  const names = bad.map((j) => JOINT_NAMES[j.joint].name.toLowerCase())
+  const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+  return `Most to work on: ${list}.`
+}
 
 const SYMPTOM_ROWS: { key: 'tingling' | 'numbness' | 'pain'; label: string }[] = [
   { key: 'tingling', label: 'Tingling' },
@@ -83,7 +107,11 @@ export function SessionComplete({ session }: SessionCompleteProps) {
           </p>
         )}
 
-        <h3 className="mt-8 text-xl font-semibold text-teal-950">Form by position</h3>
+        <h3 className="mt-8 text-xl font-semibold text-teal-950">How each position went</h3>
+        <p className="mt-1 text-base text-slate-700">
+          The form score (0–100) shows how closely your hand matched each position. Below it, we check how much each
+          part of your fingers bent. 0° means perfectly straight, and a bigger number means more bend.
+        </p>
         {positions.length ? (
           <ul className="mt-3 space-y-3">
             {positions.map((p) => (
@@ -91,7 +119,7 @@ export function SessionComplete({ session }: SessionCompleteProps) {
                 <div className="flex items-baseline justify-between gap-4 text-lg text-teal-950">
                   <span className="font-semibold">{positionLabel(p.position)}</span>
                   <span>
-                    {p.repetitions} reps · form {Math.round(p.formScore)}
+                    {p.repetitions} {p.repetitions === 1 ? "repetition" : "repetitions"} · form score {Math.round(p.formScore)}
                   </span>
                 </div>
                 <div
@@ -106,18 +134,24 @@ export function SessionComplete({ session }: SessionCompleteProps) {
                     const check = checkPosition(thresholds, p.position, p.rangeOfMotion)
                     return (
                       <div className="mt-3">
-                        <p className="text-base font-medium text-teal-950">Angle check: {check.matchScore}% match</p>
+                        <p className="text-base font-semibold text-teal-950">
+                          Hand position accuracy: {check.matchScore}%
+                        </p>
+                        <p className="text-base text-slate-700">{summaryText(check.joints)}</p>
                         <ul className="mt-2 grid gap-2 sm:grid-cols-3">
                           {check.joints.map((j) => {
                             const st = STATUS_TEXT[j.status]
+                            const dir = directionText(j.value, j.rule)
                             return (
                               <li key={j.joint} className={`rounded-xl p-3 text-base ${st.cls}`}>
                                 <span className="block font-semibold">
-                                  {j.joint.toUpperCase()} {Math.round(j.value)}° {st.icon}
+                                  {st.icon} {JOINT_NAMES[j.joint].name}: {st.label}
                                 </span>
-                                <span className="block">
-                                  target {ruleText(j.rule)} · {st.label}
+                                <span className="block text-sm opacity-90">{JOINT_NAMES[j.joint].where}</span>
+                                <span className="mt-1 block">
+                                  Yours: {Math.round(j.value)}° bend{dir && ` (${dir.toLowerCase()})`}
                                 </span>
+                                <span className="block">{aimText(j.rule)}</span>
                               </li>
                             )
                           })}
