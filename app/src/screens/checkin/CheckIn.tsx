@@ -2,7 +2,7 @@ import type { Symptoms } from '../../shared/types'
 
 export interface CheckInProps {
   title: string
-  onSubmit: (symptoms: Symptoms) => void
+  onSubmit: (symptoms: Symptoms | null) => void
 }
 
 export function CheckIn({ title, onSubmit }: CheckInProps) {
