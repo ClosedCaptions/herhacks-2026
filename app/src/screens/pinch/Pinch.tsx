@@ -39,25 +39,38 @@ interface View {
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n))
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t
 
-/** Hand pose for a pinch of strength p (0 relaxed … 1 full pinch). The other three fingers stay slightly curled. */
+/**
+ * Hand pose for a pinch of strength p (0 relaxed … 1 full pinch).
+ *
+ * A pinch is not a hook: the index finger stays mostly extended and only
+ * closes enough for the thumb tip to meet it. The other fingers remain softly
+ * flexed for support. `thumbTouch` is consumed by DemoHand's forward-
+ * kinematic thumb path, so the contact point moves continuously with sensor
+ * pressure instead of jumping between two poses.
+ */
 function pinchPose(p: number) {
   const a = (mcp: number, pip: number, dip: number) => ({ mcp: Math.round(mcp), pip: Math.round(pip), dip: Math.round(dip) })
   return {
     fingers: {
-      index: a(lerp(6, 55, p), lerp(8, 65, p), lerp(4, 35, p)),
-      middle: a(lerp(18, 24, p), lerp(22, 28, p), lerp(12, 15, p)),
-      ring: a(lerp(22, 28, p), lerp(26, 32, p), lerp(14, 17, p)),
-      little: a(lerp(26, 32, p), lerp(30, 36, p), lerp(16, 19, p)),
+      // Keep the index recognizable as the pinch finger. The thumb does the
+      // majority of the closing motion; bending the index like a hook made
+      // the demo disagree with the physical pinch being measured.
+      index: a(lerp(4, 22, p), lerp(6, 28, p), lerp(3, 16, p)),
+      middle: a(lerp(10, 18, p), lerp(14, 22, p), lerp(8, 12, p)),
+      ring: a(lerp(14, 22, p), lerp(18, 26, p), lerp(10, 14, p)),
+      little: a(lerp(18, 26, p), lerp(22, 30, p), lerp(12, 16, p)),
     },
-    // Open thumb at rest. DemoHand moves it onto the index fingertip as touch goes from 0 to 1.
-    thumb: { reach: 0.65, ip: 0 },
+    // DemoHand moves the thumb onto the index fingertip as touch goes from 0
+    // to 1. A slightly open starting reach keeps the thumb visible at rest.
+    thumb: { reach: 0.7, ip: lerp(0, 12, p) },
     touch: Math.round(p * 100) / 100,
   }
 }
 
 const PinchHand = memo(function PinchHand({ pct }: { pct: number }) {
-  const pose = pinchPose(clamp(pct / 100, 0, 1))
-  return <DemoHand custom={{ name: 'Your pinch', fingers: pose.fingers, thumb: pose.thumb, thumbTouch: pose.touch, tip: 'Pinch into the green zone' }} />
+  const progress = clamp(pct / 100, 0, 1)
+  const pose = pinchPose(progress)
+  return <DemoHand custom={{ name: progress > 0.08 ? 'Pinching now' : 'Relaxed hand', fingers: pose.fingers, thumb: pose.thumb, thumbTouch: pose.touch, tip: progress > 0.08 ? 'The thumb and index finger move together with your pressure.' : 'Pinch the sensor gently between your thumb and index finger.' }} />
 })
 
 function Gauge({ pct }: { pct: number }) {
