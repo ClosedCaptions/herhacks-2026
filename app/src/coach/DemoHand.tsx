@@ -54,8 +54,12 @@ function dir(angleDeg: number): Vec {
   return [0, Math.cos(a), Math.sin(a)]
 }
 
-function posedFingers(angles: { mcp: number; pip: number; dip: number }): Vec[][] {
-  return FINGERS.map((f) => {
+type Angles = { mcp: number; pip: number; dip: number }
+
+/** `angles` is one entry per finger (index, middle, ring, little) or a single set used for all four. */
+function posedFingers(angleSets: Angles | Angles[]): Vec[][] {
+  return FINGERS.map((f, i) => {
+    const angles = Array.isArray(angleSets) ? angleSets[i] : angleSets
     const knuckle: Vec = [f.x, f.baseY, 0]
     const d1 = dir(angles.mcp)
     const d2 = dir(angles.mcp + angles.pip)
@@ -150,7 +154,7 @@ export interface DemoHandProps {
   /** One of the five built-in positions. */
   position?: TendonPosition
   /** Or a custom pose: bend angles in degrees plus a title and tip. */
-  custom?: { name: string; angles: { mcp: number; pip: number; dip: number }; tip: string }
+  custom?: { name: string; fingers: Record<'index' | 'middle' | 'ring' | 'little', Angles>; tip: string }
   className?: string
 }
 
@@ -168,11 +172,11 @@ export function DemoHand({ position, custom, className = '' }: DemoHandProps) {
   }, [])
 
   const fingers = useMemo(() => {
-    if (custom) return posedFingers(custom.angles)
+    if (custom) return posedFingers([custom.fingers.index, custom.fingers.middle, custom.fingers.ring, custom.fingers.little])
     const t = thresholds.positions[position ?? 'STRAIGHT']
     return posedFingers({ mcp: exampleAngle(t.mcp), pip: exampleAngle(t.pip), dip: exampleAngle(t.dip) })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thresholds, position, custom?.angles.mcp, custom?.angles.pip, custom?.angles.dip])
+  }, [thresholds, position, JSON.stringify(custom?.fingers)])
 
   const title = custom ? custom.name : NAMES[position ?? 'STRAIGHT']
   const tip = custom ? custom.tip : TIPS[position ?? 'STRAIGHT']

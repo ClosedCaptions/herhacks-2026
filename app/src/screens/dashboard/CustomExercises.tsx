@@ -2,11 +2,14 @@ import { useRef, useState } from 'react'
 import { DemoHand } from '../../coach/DemoHand'
 import { isDemoMode } from '../../coach/coach'
 import {
+  FINGER_KEYS,
+  FINGER_NAMES,
   JOINT_NAMES,
   STATUS_TEXT,
   aimText,
-  checkAgainst,
+  checkFingers,
   directionText,
+  fingerState,
   ruleFromAngle,
   type JointName,
 } from '../../coach/thresholds'
@@ -15,10 +18,11 @@ import {
   getCustomExercises,
   saveCustomExercise,
   type CustomExercise,
+  type FingerKey,
+  type JointAngles,
 } from '../../data/storage'
 import { HandTrackingPreview, calculateFingerAngles } from '../../tracking'
 import type { HandTrackingFrame } from '../../tracking'
-import type { RangeOfMotion } from '../../shared/types'
 
 const JOINTS: JointName[] = ['mcp', 'pip', 'dip']
 const CLOSE_BAND = 15
@@ -30,25 +34,36 @@ const bigBtn =
 const primary = `${bigBtn} bg-teal-800 text-white hover:bg-teal-900 disabled:opacity-60`
 const secondary = `${bigBtn} bg-white text-teal-900 ring-2 ring-teal-700/40 hover:bg-teal-50`
 
+type Fingers = Record<FingerKey, JointAngles>
+
 interface PoseRead {
-  angles: { mcp: number; pip: number; dip: number }
+  fingers: Fingers
   confidence: number
   description: string
   tip: string
   jointTips: { mcp: string; pip: string; dip: string }
 }
 
+const same = (a: JointAngles): Fingers => ({ index: { ...a }, middle: { ...a }, ring: { ...a }, little: { ...a } })
+
 const DEMO_POSE: PoseRead = {
-  angles: { mcp: 12, pip: 82, dip: 55 },
+  fingers: { ...same({ mcp: 85, pip: 95, dip: 65 }), index: { mcp: 0, pip: 0, dip: 0 }, middle: { mcp: 0, pip: 0, dip: 0 } },
   confidence: 0.9,
-  description: 'Fingers are curled at the top two joints while the big knuckles stay fairly straight.',
-  tip: 'Keep the base of your fingers straight and curl only the upper two joints.',
+  description: 'The index and middle fingers point straight up while the ring and little fingers are curled into the palm.',
+  tip: 'Hold your index and middle fingers straight and curl the other two into your palm.',
   jointTips: {
-    mcp: 'Keep the base of your fingers straight.',
-    pip: 'Curl the middle joints a little more.',
-    dip: 'Curl your fingertips down.',
+    mcp: 'Keep the base of your fingers where the picture shows.',
+    pip: 'Curl or straighten the middle of your fingers to match.',
+    dip: 'Match the tip of each finger to the picture.',
   },
 }
+
+const PRESETS: { label: string; angles: JointAngles }[] = [
+  { label: 'Straight', angles: { mcp: 0, pip: 0, dip: 0 } },
+  { label: 'Hook', angles: { mcp: 10, pip: 85, dip: 55 } },
+  { label: 'Tabletop', angles: { mcp: 85, pip: 10, dip: 10 } },
+  { label: 'Curled', angles: { mcp: 85, pip: 95, dip: 65 } },
+]
 
 /** Resizes the photo for upload and makes a small thumbnail. */
 async function prepareImage(file: File): Promise<{ blob: Blob; thumbnail: string }> {
@@ -83,10 +98,15 @@ async function readPose(blob: Blob, name: string): Promise<PoseRead | { error: s
     if (res.status === 503) return { error: 'The AI helper is not set up. Add GEMINI_API_KEY to app/.env and restart.' }
     if (!res.ok) return { error: 'The AI helper could not read that picture. Please try again.' }
     const d = await res.json()
-    if (![d.mcp, d.pip, d.dip, d.confidence].every((v) => typeof v === 'number')) return { error: 'The AI helper gave an unexpected answer. Please try again.' }
+    const joints = (v: any): JointAngles | null =>
+      v && [v.mcp, v.pip, v.dip].every((n: unknown) => typeof n === 'number') ? { mcp: v.mcp, pip: v.pip, dip: v.dip } : null
+    const f = { index: joints(d.fingers?.index), middle: joints(d.fingers?.middle), ring: joints(d.fingers?.ring), little: joints(d.fingers?.little) }
+    if (!f.index || !f.middle || !f.ring || !f.little || typeof d.confidence !== 'number') {
+      return { error: 'The AI helper gave an unexpected answer. Please try again.' }
+    }
     const s = (v: unknown) => (typeof v === 'string' ? v : '')
     return {
-      angles: { mcp: d.mcp, pip: d.pip, dip: d.dip },
+      fingers: f as Fingers,
       confidence: d.confidence,
       description: s(d.description),
       tip: s(d.tip),
@@ -99,8 +119,9 @@ async function readPose(blob: Blob, name: string): Promise<PoseRead | { error: s
   }
 }
 
-function rulesFor(angles: { mcp: number; pip: number; dip: number }): CustomExercise['rules'] {
-  return { mcp: ruleFromAngle(angles.mcp), pip: ruleFromAngle(angles.pip), dip: ruleFromAngle(angles.dip) }
+function rulesFor(fingers: Fingers): CustomExercise['rules'] {
+  const rule = (a: JointAngles) => ({ mcp: ruleFromAngle(a.mcp), pip: ruleFromAngle(a.pip), dip: ruleFromAngle(a.dip) })
+  return { index: rule(fingers.index), middle: rule(fingers.middle), ring: rule(fingers.ring), little: rule(fingers.little) }
 }
 
 function Stepper({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
@@ -120,10 +141,10 @@ function Stepper({ label, value, onChange }: { label: string; value: number; onC
   )
 }
 
-/** Live check of the user's hand against a custom exercise. */
+/** Live check of the user's hand against a custom exercise, finger by finger. */
 function Practice({ exercise }: { exercise: CustomExercise }) {
-  const [rom, setRom] = useState<RangeOfMotion | null>(null)
-  const smooth = useRef<RangeOfMotion | null>(null)
+  const [measured, setMeasured] = useState<Fingers | null>(null)
+  const smooth = useRef<Fingers | null>(null)
   const lastUpdate = useRef(0)
 
   const onFrame = (frame: HandTrackingFrame) => {
@@ -133,19 +154,22 @@ function Practice({ exercise }: { exercise: CustomExercise }) {
     const hand = frame.hands[0]
     if (!hand) {
       smooth.current = null
-      return setRom(null)
+      return setMeasured(null)
     }
     const a = calculateFingerAngles(hand.worldLandmarks.length === 21 ? hand.worldLandmarks : hand.landmarks)
-    if (!a.valid) return setRom(null)
-    const fingers = Object.values(a.fingers)
-    const mean = (k: JointName) => fingers.reduce((n, f) => n + (f[k] ?? 0), 0) / fingers.length
-    const next = { mcp: mean('mcp'), pip: mean('pip'), dip: mean('dip') }
-    const prev = smooth.current
-    smooth.current = prev ? { mcp: prev.mcp * 0.5 + next.mcp * 0.5, pip: prev.pip * 0.5 + next.pip * 0.5, dip: prev.dip * 0.5 + next.dip * 0.5 } : next
-    setRom({ ...smooth.current })
+    if (!a.valid) return setMeasured(null)
+    const next = {} as Fingers
+    for (const f of FINGER_KEYS) {
+      const cur = a.fingers[f]
+      const prev = smooth.current?.[f]
+      const v = { mcp: cur.mcp ?? 0, pip: cur.pip ?? 0, dip: cur.dip ?? 0 }
+      next[f] = prev ? { mcp: prev.mcp * 0.5 + v.mcp * 0.5, pip: prev.pip * 0.5 + v.pip * 0.5, dip: prev.dip * 0.5 + v.dip * 0.5 } : v
+    }
+    smooth.current = next
+    setMeasured(next)
   }
 
-  const check = rom ? checkAgainst(exercise.rules, rom, CLOSE_BAND, exercise.tip) : null
+  const check = measured ? checkFingers(exercise.rules, measured, CLOSE_BAND) : null
 
   return (
     <div className="mt-4 grid items-start gap-4 lg:grid-cols-2">
@@ -157,19 +181,24 @@ function Practice({ exercise }: { exercise: CustomExercise }) {
           <>
             <p className="text-xl font-semibold text-teal-950">Match: {check.matchScore}%</p>
             <ul className="mt-3 space-y-2">
-              {check.joints.map((j) => {
-                const st = STATUS_TEXT[j.status]
-                const dir = directionText(j.value, j.rule)
-                const tip = j.status !== 'ok' ? exercise.jointTips[j.joint] : ''
+              {check.fingers.map((fc) => {
+                const off = fc.joints.filter((j) => j.status !== 'ok')
+                const worst = fc.joints.some((j) => j.status === 'off') ? 'off' : off.length ? 'close' : 'ok'
+                const st = STATUS_TEXT[worst]
                 return (
-                  <li key={j.joint} className={`rounded-xl p-3 text-base ${st.cls}`}>
+                  <li key={fc.finger} className={`rounded-xl p-3 text-base ${st.cls}`}>
                     <span className="block font-semibold">
-                      {st.icon} {JOINT_NAMES[j.joint].name}: {st.label}
+                      {st.icon} {FINGER_NAMES[fc.finger]}: {st.label}
                     </span>
-                    <span className="block">
-                      Yours: {Math.round(j.value)}° bend{dir && ` (${dir.toLowerCase()})`} · {aimText(j.rule)}
-                    </span>
-                    {tip && <span className="block font-medium">Tip: {tip}</span>}
+                    {off.map((j) => {
+                      const dir = directionText(j.value, j.rule)
+                      return (
+                        <span key={j.joint} className="block">
+                          {JOINT_NAMES[j.joint].name}: {Math.round(j.value)}° bend{dir && ` (${dir.toLowerCase()})`} · {aimText(j.rule)}
+                          {exercise.jointTips[j.joint] && <strong> · {exercise.jointTips[j.joint]}</strong>}
+                        </span>
+                      )
+                    })}
                   </li>
                 )
               })}
@@ -189,7 +218,7 @@ export function CustomExercises() {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [pose, setPose] = useState<PoseRead | null>(null)
-  const [angles, setAngles] = useState({ mcp: 0, pip: 0, dip: 0 })
+  const [fingers, setFingers] = useState<Fingers>(same({ mcp: 0, pip: 0, dip: 0 }))
   const [thumbnail, setThumbnail] = useState('')
   const [open, setOpen] = useState<{ id: string; mode: 'demo' | 'practice' } | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -230,7 +259,7 @@ export function CustomExercises() {
         return setMessage("I couldn't see a clear hand in that picture. Try a well-lit photo of one hand against a plain background.")
       }
       setPose(result)
-      setAngles(result.angles)
+      setFingers(result.fingers)
       setThumbnail(thumb)
     } catch {
       setMessage('That picture could not be opened. Try a different file.')
@@ -245,8 +274,8 @@ export function CustomExercises() {
       id: `custom-${Date.now()}`,
       name: name.trim(),
       createdAt: new Date().toISOString(),
-      angles,
-      rules: rulesFor(angles),
+      fingers,
+      rules: rulesFor(fingers),
       description: pose.description,
       tip: pose.tip || pose.description,
       jointTips: pose.jointTips,
@@ -269,7 +298,7 @@ export function CustomExercises() {
       <div>
         <h3 className="text-2xl font-semibold text-teal-950">My own exercises</h3>
         <p className="mt-1 text-lg text-slate-700">
-          Add a photo of a hand pose, such as one your therapist showed you. The AI reads how the fingers bend, builds a
+          Add a photo of a hand pose, such as one your therapist showed you. The AI reads how each finger bends, builds a
           3D demo hand and sets angle targets with tips.
         </p>
 
@@ -324,24 +353,53 @@ export function CustomExercises() {
               <strong>What I see: </strong>
               {pose.description || 'A hand pose.'}
             </p>
-            <p className="text-base text-slate-700">The AI's reading is an estimate. Adjust it until the demo hand matches your picture.</p>
+            <p className="text-base text-slate-700">The AI's reading is an estimate. Check each finger below and change it until the demo hand matches your picture.</p>
             <div className="grid gap-4 lg:grid-cols-2">
               <div className="space-y-3">
-                {JOINTS.map((j) => (
-                  <Stepper key={j} label={JOINT_NAMES[j].name} value={angles[j]} onChange={(v) => setAngles((a) => ({ ...a, [j]: v }))} />
+                {FINGER_KEYS.map((f) => (
+                  <div key={f} className="rounded-2xl bg-teal-50 p-3">
+                    <p className="text-lg font-semibold text-teal-950">
+                      {FINGER_NAMES[f]}: <span className="font-medium">{fingerState(fingers[f])}</span>
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label={`Set ${FINGER_NAMES[f]}`}>
+                      {PRESETS.map((p) => (
+                        <button
+                          key={p.label}
+                          type="button"
+                          className={`${secondary} !px-3 !py-2 !text-base`}
+                          onClick={() => setFingers((cur) => ({ ...cur, [f]: { ...p.angles } }))}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                    <details className="mt-2">
+                      <summary className="cursor-pointer text-base font-semibold text-teal-900">Fine-tune</summary>
+                      <div className="mt-2 space-y-2">
+                        {JOINTS.map((j) => (
+                          <Stepper
+                            key={j}
+                            label={JOINT_NAMES[j].name}
+                            value={fingers[f][j]}
+                            onChange={(v) => setFingers((cur) => ({ ...cur, [f]: { ...cur[f], [j]: v } }))}
+                          />
+                        ))}
+                        <ul className="text-base text-teal-950">
+                          {JOINTS.map((j) => (
+                            <li key={j}>
+                              {JOINT_NAMES[j].name}: {aimText(ruleFromAngle(fingers[f][j])).replace('Aim: ', '')}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    </details>
+                  </div>
                 ))}
-                <ul className="space-y-1 text-base text-teal-950">
-                  {JOINTS.map((j) => (
-                    <li key={j}>
-                      <strong>{JOINT_NAMES[j].name}:</strong> {aimText(ruleFromAngle(angles[j]))}
-                    </li>
-                  ))}
-                </ul>
                 <button type="button" className={primary} onClick={save}>
                   Save this exercise
                 </button>
               </div>
-              <DemoHand custom={{ name: name.trim() || 'Your pose', angles, tip: pose.tip || pose.description }} />
+              <DemoHand custom={{ name: name.trim() || 'Your pose', fingers, tip: pose.tip || pose.description }} />
             </div>
           </div>
         )}
@@ -361,7 +419,7 @@ export function CustomExercises() {
                       <p className="text-xl font-semibold text-teal-950">{ex.name}</p>
                       <p className="text-base text-slate-700">{ex.description}</p>
                       <p className="mt-1 text-base text-teal-950">
-                        {JOINTS.map((j) => `${JOINT_NAMES[j].name}: ${aimText(ex.rules[j]).replace('Aim: ', '')}`).join(' · ')}
+                        {FINGER_KEYS.map((f) => `${FINGER_NAMES[f].replace(' finger', '')}: ${fingerState(ex.fingers[f])}`).join(' · ')}
                       </p>
                     </div>
                     <div className="flex flex-wrap gap-2">
@@ -387,7 +445,7 @@ export function CustomExercises() {
                   </div>
                   {mode === 'demo' && (
                     <div className="mt-4">
-                      <DemoHand custom={{ name: ex.name, angles: ex.angles, tip: ex.tip }} />
+                      <DemoHand custom={{ name: ex.name, fingers: ex.fingers, tip: ex.tip }} />
                     </div>
                   )}
                   {mode === 'practice' && <Practice exercise={ex} />}

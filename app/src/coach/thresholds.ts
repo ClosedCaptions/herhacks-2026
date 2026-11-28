@@ -183,6 +183,45 @@ export function ruleFromAngle(angle: number): Rule {
   return angle < 30 ? { op: '<', value: Math.max(20, Math.round(angle + 15)) } : { op: '>', value: Math.max(25, Math.round(angle - 20)) }
 }
 
+export type FingerKey = 'index' | 'middle' | 'ring' | 'little'
+export const FINGER_KEYS: FingerKey[] = ['index', 'middle', 'ring', 'little']
+export const FINGER_NAMES: Record<FingerKey, string> = {
+  index: 'Index finger',
+  middle: 'Middle finger',
+  ring: 'Ring finger',
+  little: 'Little finger',
+}
+
+export interface FingerCheck extends PositionCheck {
+  finger: FingerKey
+}
+
+export interface HandCheck {
+  fingers: FingerCheck[]
+  /** Mean of all twelve joint scores, 0-100. */
+  matchScore: number
+}
+
+/** Scores each finger separately against its own rules (used by custom exercises such as a V sign). */
+export function checkFingers(
+  rules: Record<FingerKey, JointRules>,
+  measured: Record<FingerKey, RangeOfMotion>,
+  band: number,
+): HandCheck {
+  const fingers = FINGER_KEYS.map((finger) => ({ finger, ...checkAgainst(rules[finger], measured[finger], band) }))
+  const matchScore = Math.round(fingers.reduce((n, f) => n + f.matchScore, 0) / fingers.length)
+  return { fingers, matchScore }
+}
+
+/** A short plain label for how one finger is held, from its three bends. */
+export function fingerState(a: RangeOfMotion): string {
+  if (a.mcp < 25 && a.pip < 25 && a.dip < 25) return 'straight'
+  if (a.mcp > 55 && a.pip > 65 && a.dip > 40) return 'curled into the palm'
+  if (a.mcp < 40 && a.pip > 55) return 'hooked'
+  if (a.mcp > 55 && a.pip < 40) return 'bent at the knuckle'
+  return 'partly bent'
+}
+
 /** True when the angles look recorded (imported sessions store zeros). */
 export const hasAngles = (rom: RangeOfMotion | undefined): rom is RangeOfMotion =>
   !!rom && (rom.mcp > 0 || rom.pip > 0 || rom.dip > 0)

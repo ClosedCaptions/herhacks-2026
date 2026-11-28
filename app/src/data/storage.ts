@@ -101,14 +101,28 @@ export interface CustomRule {
   value: number
 }
 
+export type FingerKey = 'index' | 'middle' | 'ring' | 'little'
+
+export interface JointAngles {
+  mcp: number
+  pip: number
+  dip: number
+}
+
+export interface JointRulesStored {
+  mcp: CustomRule
+  pip: CustomRule
+  dip: CustomRule
+}
+
 export interface CustomExercise {
   id: string
   name: string
   createdAt: string
-  /** Average bend in degrees as read from the photo (0 = straight). */
-  angles: { mcp: number; pip: number; dip: number }
-  /** Target rules derived from the angles. */
-  rules: { mcp: CustomRule; pip: CustomRule; dip: CustomRule }
+  /** Bend in degrees for each finger, as read from the photo and adjusted by the user (0 = straight). */
+  fingers: Record<FingerKey, JointAngles>
+  /** Target rules per finger, derived from the angles. */
+  rules: Record<FingerKey, JointRulesStored>
   description: string
   tip: string
   jointTips: { mcp: string; pip: string; dip: string }
@@ -116,9 +130,24 @@ export interface CustomExercise {
   thumbnail?: string
 }
 
+const FINGER_LIST: FingerKey[] = ['index', 'middle', 'ring', 'little']
+
+/** Exercises saved before per-finger angles used one set of angles for all fingers. */
+function upgrade(raw: any): CustomExercise {
+  if (raw?.fingers) return raw as CustomExercise
+  const fingers = {} as Record<FingerKey, JointAngles>
+  const rules = {} as Record<FingerKey, JointRulesStored>
+  for (const f of FINGER_LIST) {
+    fingers[f] = { ...raw.angles }
+    rules[f] = { ...raw.rules }
+  }
+  const { angles: _angles, ...rest } = raw
+  return { ...rest, fingers, rules } as CustomExercise
+}
+
 export function getCustomExercises(): CustomExercise[] {
-  const data = read<CustomExercise[]>(CUSTOM_KEY)
-  return Array.isArray(data) ? data : []
+  const data = read<unknown[]>(CUSTOM_KEY)
+  return Array.isArray(data) ? data.map(upgrade) : []
 }
 
 export function saveCustomExercise(exercise: CustomExercise): void {
