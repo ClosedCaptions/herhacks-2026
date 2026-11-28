@@ -89,7 +89,10 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
   // Follow the same eligibility gate used by the hold timer. The detected
   // label is informative and can disagree with a target-fit score; it must
   // not keep the physical LED latched on by itself.
-  const incorrectForm = holdDebug.trackingValid && !holdDebug.eligible
+  // Do not light the wearable while the first few frames are stabilizing or
+  // while no reliable pose has been classified. Only a meaningful, incorrect
+  // pose should trigger physical feedback.
+  const incorrectForm = holdDebug.trackingValid && holdDebug.detected !== 'UNKNOWN' && !holdDebug.eligible
 
   useEffect(() => {
     if (wearable.status === 'connected') void wearable.setLed(incorrectForm)
