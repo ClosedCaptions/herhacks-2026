@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
-import { Hand3DView, HandTrackingPreview, HandTubesView } from '../../tracking'
+import { Hand3DView, HandTrackingPreview, HandTubesView, RiggedHandView } from '../../tracking'
 import { HoldTimer, PositionStabilizer, SequenceCounter, classifyHand, createReferenceHand, positionLabel } from '../../tracking'
 import type { HandTrackingFrame, Handedness, PositionClassification, TrackedHand } from '../../tracking'
 import type { TendonPosition } from '../../shared/types'
@@ -33,7 +33,7 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
   const [handedness, setHandedness] = useState<Handedness>('Right')
   const [ghostMode, setGhostMode] = useState(false)
   const [replayToken, setReplayToken] = useState(0)
-  const [renderer, setRenderer] = useState<'tubes' | 'landmarks'>('tubes')
+  const [renderer, setRenderer] = useState<'rigged' | 'tubes' | 'landmarks'>('rigged')
   const stabilizer = useRef(new PositionStabilizer(4))
   const holdTimer = useRef(new HoldTimer(holdDurationMs))
   const sequence = useRef(new SequenceCounter(POSITIONS))
@@ -109,7 +109,9 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
 
       <div className="grid items-stretch gap-3 xl:grid-cols-3">
         <HandTrackingPreview autoStart onFrame={handleFrame} jointColors={analysis?.jointColors} />
-        {renderer === 'tubes' ? (
+        {renderer === 'rigged' ? (
+          <RiggedHandView hand={trackedHand} ghostHand={ghostMode ? referenceHand : null} variant="live" onUseFallback={() => setRenderer('tubes')} onError={() => setRenderer('tubes')} />
+        ) : renderer === 'tubes' ? (
           <HandTubesView hand={trackedHand} ghostHand={ghostMode ? referenceHand : null} jointColors={analysis?.jointColors} onUseFallback={() => setRenderer('landmarks')} />
         ) : (
           <div className="space-y-2">
@@ -123,7 +125,11 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
             </button>
           </div>
         )}
-        <HandTubesView hand={referenceHand} variant="reference" replayToken={replayToken} replayFrom={replayFrom} onReplay={() => setReplayToken((value) => value + 1)} />
+        {renderer === 'rigged' ? (
+          <RiggedHandView hand={referenceHand} variant="reference" replayToken={replayToken} replayFrom={replayFrom} onReplay={() => setReplayToken((value) => value + 1)} onUseFallback={() => setRenderer('tubes')} onError={() => setRenderer('tubes')} />
+        ) : (
+          <HandTubesView hand={referenceHand} variant="reference" replayToken={replayToken} replayFrom={replayFrom} onReplay={() => setReplayToken((value) => value + 1)} />
+        )}
       </div>
       <div className="grid gap-3 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-teal-900/5 md:grid-cols-[1.1fr_1fr_1.2fr]" aria-live="polite">
         <div>
