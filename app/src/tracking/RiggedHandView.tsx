@@ -66,7 +66,7 @@ function blendPoints(from: THREE.Vector3[], to: THREE.Vector3[], progress: numbe
 interface RigState {
   scene: THREE.Object3D
   root: THREE.Bone
-  bones: { bone: THREE.Bone; start: number; end: number; restChildDirection: THREE.Vector3; restWorldQuaternion: THREE.Quaternion }[]
+  bones: { bone: THREE.Bone; start: number; end: number; restChildDirection: THREE.Vector3; restLocalQuaternion: THREE.Quaternion }[]
   restRootQuaternion: THREE.Quaternion
   restBasis: THREE.Quaternion
   restBoneQuaternions: THREE.Quaternion[]
@@ -95,7 +95,7 @@ function prepareRig(gltf: GLTF): RigState {
     // driven by the bone itself, so use the rig's canonical +Y axis when no
     // child bone exists instead of rejecting an otherwise valid model.
     const restChildDirection = child?.position.clone().normalize() ?? new THREE.Vector3(0, 1, 0)
-    return { bone, start, end, restChildDirection, restWorldQuaternion: bone.getWorldQuaternion(new THREE.Quaternion()) }
+    return { bone, start, end, restChildDirection, restLocalQuaternion: bone.quaternion.clone() }
   })
 
   const restRoot = root.getWorldPosition(new THREE.Vector3())
@@ -141,17 +141,17 @@ function updateRig(rig: RigState, group: THREE.Group, hand: TrackedHand, variant
   group.scale.set(mirrored ? -rig.scale : rig.scale, rig.scale, rig.scale)
   group.position.set(-rig.center.x * group.scale.x, -rig.center.y * group.scale.y, -rig.center.z * group.scale.z)
 
-  rig.root.quaternion.slerp(rig.restRootQuaternion, MOTION_SMOOTHING)
+  // The imported root is already in the model's bind orientation. The palm
+  // orientation belongs to the outer group; keeping the root exact prevents
+  // the bind pose from being applied a second time on every frame.
+  rig.root.quaternion.copy(rig.restRootQuaternion)
   group.updateMatrixWorld(true)
-  const groupWorldQuaternion = group.getWorldQuaternion(new THREE.Quaternion())
-  for (const { bone, start, end, restChildDirection, restWorldQuaternion } of rig.bones) {
+  for (const { bone, start, end, restChildDirection, restLocalQuaternion } of rig.bones) {
     const parentQuaternion = bone.parent?.getWorldQuaternion(new THREE.Quaternion()) ?? new THREE.Quaternion()
-    const currentRestWorldQuaternion = groupWorldQuaternion.clone().multiply(restWorldQuaternion)
-    const restAxisWorld = restChildDirection.clone().applyQuaternion(currentRestWorldQuaternion).normalize()
-    const targetDirectionWorld = points[end].clone().sub(points[start]).normalize()
-    const deltaWorld = new THREE.Quaternion().setFromUnitVectors(restAxisWorld, targetDirectionWorld)
-    const desiredWorld = deltaWorld.multiply(currentRestWorldQuaternion)
-    const desiredLocal = parentQuaternion.invert().multiply(desiredWorld)
+    const targetDirectionParent = points[end].clone().sub(points[start]).normalize().applyQuaternion(parentQuaternion.clone().invert())
+    const restDirectionParent = restChildDirection.clone().applyQuaternion(restLocalQuaternion).normalize()
+    const deltaLocal = new THREE.Quaternion().setFromUnitVectors(restDirectionParent, targetDirectionParent)
+    const desiredLocal = deltaLocal.multiply(restLocalQuaternion.clone())
     bone.quaternion.slerp(desiredLocal, MOTION_SMOOTHING)
     group.updateMatrixWorld(true)
   }

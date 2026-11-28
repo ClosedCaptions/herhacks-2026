@@ -8,10 +8,11 @@ export interface ReferencePosePoint {
   z: number
 }
 
-// Canonical right-hand palm coordinates. Keep the MCP anchors compact so the
-// reference hand has a palm, rather than four posts spanning the viewport.
-const FINGER_BASES = [0.265, 0.085, -0.09, -0.25]
-const FINGER_SPREAD = [5, 1, -2, -7]
+// Canonical right-hand palm coordinates. The MCPs are compact and each
+// straight finger begins along its wrist-to-MCP vector. That keeps the
+// straight pose anatomical instead of reading as four elongated posts.
+const FINGER_BASES = [0.16, 0.05, -0.05, -0.14]
+const FINGER_BASE_Y = -0.25
 const FINGER_CHAINS = [[5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16], [17, 18, 19, 20]]
 const SEGMENT_LENGTHS = [
   [0.30, 0.24, 0.18],
@@ -40,16 +41,19 @@ function makeCanonicalPose(position: TendonPosition): ReferencePosePoint[] {
   FINGER_CHAINS.forEach((chain, fingerIndex) => {
     // Fixed palm anchors plus fixed segment lengths make every pose a forward-
     // kinematic variation of the same hand rather than unrelated coordinates.
-    let current = point(FINGER_BASES[fingerIndex], -0.08, 0)
+    const baseX = FINGER_BASES[fingerIndex]
+    let current = point(baseX, FINGER_BASE_Y, 0)
     points[chain[0]] = current
-    let heading = FINGER_SPREAD[fingerIndex]
+    // Heading is measured clockwise from the upward direction. Aligning the
+    // straight pose with the wrist-to-MCP vector keeps MCP flexion near zero.
+    let heading = (Math.atan2(baseX, -FINGER_BASE_Y) * 180) / Math.PI
     // Flex toward the palm center so curled poses stay anatomically compact.
     const bendDirection = FINGER_BASES[fingerIndex] >= 0 ? -1 : 1
     FLEXION[position].forEach((flexion, segmentIndex) => {
       // Tabletop flexes at the MCP into depth, then keeps the IP joints
       // extended. This avoids spreading the fingers sideways like a cage
       // while preserving the intended 3D MCP angle.
-      const depthHeading = position === 'TABLETOP' ? FLEXION[position][0] : 0
+      const depthHeading = position === 'TABLETOP' ? 62 : 0
       if (position !== 'TABLETOP') heading += flexion * bendDirection
       const radians = (heading * Math.PI) / 180
       const depthRadians = (depthHeading * Math.PI) / 180
