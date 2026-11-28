@@ -12,7 +12,8 @@ import {
   type JointCheck,
   type Thresholds,
 } from '../../coach/thresholds'
-import { getSessions } from '../../data/storage'
+import { customExerciseId } from '../../data/customSession'
+import { getCustomExercises, getSessions } from '../../data/storage'
 import type { CoachFeedback, Session, Symptoms } from '../../shared/types'
 
 export interface SessionCompleteProps {
@@ -78,6 +79,8 @@ export function SessionComplete({ session }: SessionCompleteProps) {
   }, [session.id])
 
   const positions = session.positions ?? []
+  const customId = customExerciseId(session.id)
+  const customName = customId ? getCustomExercises().find((e) => e.id === customId)?.name ?? 'Your own exercise' : null
 
   return (
     <section className="space-y-6">
@@ -94,6 +97,16 @@ export function SessionComplete({ session }: SessionCompleteProps) {
           </p>
         )}
 
+        {customName ? (
+          <>
+            <h3 className="mt-8 text-xl font-semibold text-teal-950">Your exercise: {customName}</h3>
+            <p className="mt-2 text-lg text-slate-800">
+              Your hand matched the target pose by {Math.round(session.formScore)}% on average
+              {session.repetitions ? `, over ${session.repetitions} held repetition${session.repetitions === 1 ? '' : 's'}.` : '.'}
+            </p>
+          </>
+        ) : (
+          <>
         <h3 className="mt-8 text-xl font-semibold text-teal-950">How each position went</h3>
         <p className="mt-1 text-base text-slate-700">
           The form score (0–100) shows how closely your hand matched each position. Below it, we check how much each
@@ -152,6 +165,9 @@ export function SessionComplete({ session }: SessionCompleteProps) {
           </ul>
         ) : (
           <p className="mt-3 text-lg text-slate-700">No position details were recorded.</p>
+        )}
+
+          </>
         )}
 
         <h3 className="mt-8 text-xl font-semibold text-teal-950">How you felt (before → after)</h3>

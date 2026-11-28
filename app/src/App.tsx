@@ -3,11 +3,14 @@ import { CheckIn } from './screens/checkin/CheckIn'
 import { Dashboard } from './screens/dashboard/Dashboard'
 import { Exercise } from './screens/exercise/Exercise'
 import { SessionComplete } from './screens/dashboard/SessionComplete'
-import { saveSession } from './data/storage'
+import { ChooseExercise } from './screens/dashboard/ChooseExercise'
+import { CustomSession } from './screens/dashboard/CustomSession'
+import { buildCustomSession, type CustomResult } from './data/customSession'
+import { getCustomExercises, saveSession, type CustomExercise } from './data/storage'
 import type { SessionRecorder } from './data/sessionRecorder'
 import type { Session, Symptoms } from './shared/types'
 
-type Screen = 'dashboard' | 'pre-checkin' | 'exercise' | 'post-checkin' | 'complete'
+type Screen = 'dashboard' | 'choose' | 'pre-checkin' | 'exercise' | 'post-checkin' | 'complete'
 
 function createSession(symptomsBefore: Symptoms | null, symptomsAfter: Symptoms | null): Session {
   return {
@@ -28,11 +31,22 @@ function App() {
   const [symptomsBefore, setSymptomsBefore] = useState<Symptoms | null>(null)
   const [completedSession, setCompletedSession] = useState<Session | null>(null)
   const [recorder, setRecorder] = useState<SessionRecorder | null>(null)
+  const [customExercise, setCustomExercise] = useState<CustomExercise | null>(null)
+  const [customResult, setCustomResult] = useState<CustomResult | null>(null)
 
-  const startSession = () => setScreen('pre-checkin')
+  const startSession = () => {
+    setCustomExercise(null)
+    setCustomResult(null)
+    // Offer a choice only when the user has saved exercises of their own.
+    setScreen(getCustomExercises().length ? 'choose' : 'pre-checkin')
+  }
   const submitPreCheckIn = (symptoms: Symptoms | null) => {
     setSymptomsBefore(symptoms)
     setScreen('exercise')
+  }
+  const finishCustom = (result: CustomResult) => {
+    setCustomResult(result)
+    setScreen('post-checkin')
   }
   const finishExercise = (finished: SessionRecorder) => {
     setRecorder(finished)
@@ -40,8 +54,13 @@ function App() {
   }
   const submitPostCheckIn = (symptomsAfter: Symptoms | null) => {
     // Log the real results (form score and angles per position). Skip saving an empty session.
-    const session = recorder ? recorder.build({ symptomsBefore, symptomsAfter }) : createSession(symptomsBefore, symptomsAfter)
-    if (session.positions.length) saveSession(session)
+    const session =
+      customExercise && customResult
+        ? buildCustomSession(customExercise, customResult, symptomsBefore, symptomsAfter)
+        : recorder
+          ? recorder.build({ symptomsBefore, symptomsAfter })
+          : createSession(symptomsBefore, symptomsAfter)
+    if (session.positions.length || (customExercise && customResult && (customResult.repetitions > 0 || customResult.formScore > 0))) saveSession(session)
     setCompletedSession(session)
     setScreen('complete')
   }
@@ -78,8 +97,26 @@ function App() {
           </h1>
         </div>
         {screen === 'dashboard' && <Dashboard onStartSession={startSession} />}
+        {screen === 'choose' && (
+          <ChooseExercise
+            exercises={getCustomExercises()}
+            onStandard={() => {
+              setCustomExercise(null)
+              setScreen('pre-checkin')
+            }}
+            onCustom={(exercise) => {
+              setCustomExercise(exercise)
+              setScreen('pre-checkin')
+            }}
+          />
+        )}
         {screen === 'pre-checkin' && <CheckIn title="Before you begin" onSubmit={submitPreCheckIn} />}
-        {screen === 'exercise' && <Exercise onComplete={finishExercise} onExit={() => setScreen('dashboard')} />}
+        {screen === 'exercise' &&
+          (customExercise ? (
+            <CustomSession exercise={customExercise} onComplete={finishCustom} onExit={() => setScreen('dashboard')} />
+          ) : (
+            <Exercise onComplete={finishExercise} onExit={() => setScreen('dashboard')} />
+          ))}
         {screen === 'post-checkin' && <CheckIn title="How does your hand feel now?" onSubmit={submitPostCheckIn} />}
         {screen === 'complete' && completedSession && (
           <SessionComplete session={completedSession} />
