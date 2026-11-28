@@ -46,7 +46,10 @@ export function saveSession(session: Session): void {
 
 /** Oldest first. */
 export function getSessions(): Session[] {
-  return sortByDate(readAll())
+  // Sessions saved before the pinch index existed hold a weight in kg, which cannot be compared. Drop that reading.
+  return sortByDate(readAll()).map((s) =>
+    s.grip && typeof s.grip.maximumIndex !== 'number' ? (({ grip: _old, ...rest }) => rest)(s) : s,
+  )
 }
 
 // ---------- Stand-alone check-ins ----------
@@ -219,14 +222,14 @@ interface ScenarioDef {
   wake: (t: number) => number // probability 0-1
   form: (t: number) => number
   reps: (t: number) => number
-  /** Max grip in kg, or undefined for no grip data that day. */
+  /** Strongest pinch index (0-100), or undefined for no pinch data that day. */
   grip?: (t: number, i: number) => number | undefined
 }
 
 export const DEMO_SCENARIOS: Record<DemoScenario, ScenarioDef> = {
   improving: {
     label: 'Improving (14 days)',
-    description: 'Tingling 7 → 3, form 55 → 85, grip on half the days.',
+    description: 'Tingling 7 → 3, form 55 → 85, pinch strength on half the days.',
     days: 14,
     symptoms: true,
     noise: 0.6,
@@ -236,7 +239,7 @@ export const DEMO_SCENARIOS: Record<DemoScenario, ScenarioDef> = {
     wake: (t) => (t < 0.45 ? 0.7 : 0.1),
     form: (t) => 58 + 30 * t,
     reps: (t) => 4 + 3 * t,
-    grip: (t, i) => (i % 2 === 0 ? 15 + 6 * t : undefined),
+    grip: (t, i) => (i % 2 === 0 ? 46 + 18 * t : undefined),
   },
   plateau: {
     label: 'Plateau (stuck)',
@@ -250,11 +253,11 @@ export const DEMO_SCENARIOS: Record<DemoScenario, ScenarioDef> = {
     wake: () => 0.35,
     form: () => 70,
     reps: () => 5,
-    grip: (_t, i) => (i % 3 === 0 ? 17 : undefined),
+    grip: (_t, i) => (i % 3 === 0 ? 56 : undefined),
   },
   worsening: {
     label: 'Worsening (safety flag)',
-    description: 'Numbness reaches 9, symptoms rise, grip falls. Triggers the doctor card.',
+    description: 'Numbness reaches 9, symptoms rise, pinch strength falls. Triggers the doctor card.',
     days: 14,
     symptoms: true,
     noise: 0.25,
@@ -264,11 +267,11 @@ export const DEMO_SCENARIOS: Record<DemoScenario, ScenarioDef> = {
     wake: (t) => 0.2 + 0.7 * t,
     form: (t) => 80 - 20 * t,
     reps: (t) => 6 - 2 * t,
-    grip: (t, i) => (i % 2 === 0 ? 22 - 9 * t : undefined),
+    grip: (t, i) => (i % 2 === 0 ? 73 - 29 * t : undefined),
   },
   grip_drop: {
-    label: 'Grip strength drop',
-    description: 'Mild, stable symptoms, but grip falls more than 25% from its best.',
+    label: 'Pinch strength drop',
+    description: 'Mild, stable symptoms, but pinch strength falls more than 25% from its best.',
     days: 14,
     symptoms: true,
     noise: 0.3,
@@ -278,11 +281,11 @@ export const DEMO_SCENARIOS: Record<DemoScenario, ScenarioDef> = {
     wake: () => 0.1,
     form: (t) => 72 + 8 * t,
     reps: () => 6,
-    grip: (t, i) => (i % 2 === 0 ? 22 - 9 * t : undefined),
+    grip: (t, i) => (i % 2 === 0 ? 73 - 29 * t : undefined),
   },
   new_user: {
     label: 'New user (3 sessions)',
-    description: 'Only three early sessions, no grip data.',
+    description: 'Only three early sessions, no pinch data.',
     days: 3,
     symptoms: true,
     noise: 0.5,
@@ -365,8 +368,8 @@ export function loadDemoData(scenario: DemoScenario = 'improving'): void {
     if (after) session.symptomsAfter = after
     const gripMax = def.grip?.(t, i)
     if (gripMax !== undefined) {
-      const m = Math.round((gripMax + noise(0.4)) * 10) / 10
-      session.grip = { maximumKg: m, averageKg: Math.round(m * 0.82 * 10) / 10 }
+      const m = Math.round((gripMax + noise(1.2)) * 10) / 10
+      session.grip = { maximumIndex: m, averageIndex: Math.round(m * 0.82 * 10) / 10 }
     }
     demo.push(session)
   }

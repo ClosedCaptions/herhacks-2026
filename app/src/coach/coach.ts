@@ -225,11 +225,11 @@ export function getSafetyFlag(sessions: Session[]): string | null {
     if (a < b && b < c) return SAFETY_MESSAGE
   }
 
-  // 3. Latest grip reading more than 25% below the best ever.
-  const grips = sorted.filter((s) => s.grip && s.grip.maximumKg > 0)
+  // 3. Latest pinch strength more than 25% below the best ever.
+  const grips = sorted.filter((s) => s.grip && s.grip.maximumIndex > 0)
   if (grips.length >= 2) {
-    const best = Math.max(...grips.map((s) => s.grip!.maximumKg))
-    const latest = grips[grips.length - 1].grip!.maximumKg
+    const best = Math.max(...grips.map((s) => s.grip!.maximumIndex))
+    const latest = grips[grips.length - 1].grip!.maximumIndex
     if (latest < best * 0.75) return SAFETY_MESSAGE
   }
 
@@ -320,12 +320,12 @@ export function templateWeekly(sessions: Session[]): WeeklySummary {
     )
   }
 
-  const gW = week.filter((s) => s.grip).map((s) => s.grip!.maximumKg)
-  const gB = before.filter((s) => s.grip).map((s) => s.grip!.maximumKg)
+  const gW = week.filter((s) => s.grip).map((s) => s.grip!.maximumIndex)
+  const gB = before.filter((s) => s.grip).map((s) => s.grip!.maximumIndex)
   if (gW.length && gB.length) {
-    trends.push(`Grip strength: ${avg(gB).toFixed(1)} → ${avg(gW).toFixed(1)} kg.`)
+    trends.push(`Pinch strength: ${avg(gB).toFixed(1)} → ${avg(gW).toFixed(1)} (index 0–100).`)
   } else if (gW.length) {
-    trends.push(`Average max grip: ${avg(gW).toFixed(1)} kg.`)
+    trends.push(`Average strongest pinch: ${avg(gW).toFixed(1)} (index 0–100).`)
   }
 
   // Focus: weakest position this week, else consistency.

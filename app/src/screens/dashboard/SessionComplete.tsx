@@ -13,6 +13,7 @@ import {
   type Thresholds,
 } from '../../coach/thresholds'
 import { customExerciseId } from '../../data/customSession'
+import { isPinchSession } from '../../data/pinchSession'
 import { FindCare } from './FindCare'
 import { getCustomExercises, getSessions } from '../../data/storage'
 import type { CoachFeedback, Session, Symptoms } from '../../shared/types'
@@ -95,12 +96,20 @@ export function SessionComplete({ session, onFindCare }: SessionCompleteProps) {
         </p>
         {session.grip && (
           <p className="mt-1 text-lg text-slate-700">
-            Grip: max {session.grip.maximumKg.toFixed(1)} kg
-            {session.grip.averageKg != null && `, average ${session.grip.averageKg.toFixed(1)} kg`}
+            Pinch: strongest {session.grip.maximumIndex.toFixed(1)}
+            {session.grip.averageIndex != null && ` · average ${session.grip.averageIndex.toFixed(1)}`}
           </p>
         )}
 
-        {customName ? (
+        {isPinchSession(session.id) ? (
+          <>
+            <h3 className="mt-8 text-xl font-semibold text-teal-950">Pinch strength</h3>
+            <p className="mt-2 text-lg text-slate-800">
+              You held the green zone for {Math.round(session.formScore)}% of your pinching time, over {session.repetitions} repetitions.
+              Compare sessions using the same sensor setup.
+            </p>
+          </>
+        ) : customName ? (
           <>
             <h3 className="mt-8 text-xl font-semibold text-teal-950">Your exercise: {customName}</h3>
             <p className="mt-2 text-lg text-slate-800">

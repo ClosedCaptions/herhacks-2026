@@ -18,9 +18,10 @@ export interface RangeOfMotion {
   dip: number
 }
 
+/** Pinch strength from the sensor as an index of 0-100 (raw reading ÷ 1023 × 100). Not a weight. */
 export interface GripReading {
-  maximumKg: number
-  averageKg?: number
+  maximumIndex: number
+  averageIndex?: number
 }
 
 export interface PositionResult {
