@@ -1,11 +1,20 @@
 import { useEffect, useState } from 'react'
 import { getCoachFeedback, getSafetyFlag, positionLabel } from '../../coach/coach'
+import { DEFAULT_THRESHOLDS, checkPosition, hasAngles, loadThresholds, type JointStatus, type Rule, type Thresholds } from '../../coach/thresholds'
 import { getSessions } from '../../data/storage'
 import type { CoachFeedback, Session, Symptoms } from '../../shared/types'
 
 export interface SessionCompleteProps {
   session: Session
 }
+
+const STATUS_TEXT: Record<JointStatus, { icon: string; label: string; cls: string }> = {
+  ok: { icon: '✓', label: 'in target', cls: 'bg-teal-100 text-teal-950' },
+  close: { icon: '~', label: 'close', cls: 'bg-amber-100 text-amber-950' },
+  off: { icon: '✕', label: 'off target', cls: 'bg-orange-100 text-orange-950' },
+}
+
+const ruleText = (r: Rule) => `${r.op} ${r.value}°`
 
 const SYMPTOM_ROWS: { key: 'tingling' | 'numbness' | 'pain'; label: string }[] = [
   { key: 'tingling', label: 'Tingling' },
@@ -31,6 +40,15 @@ function SymptomChange({ before, after }: { before?: Symptoms; after?: Symptoms 
 
 export function SessionComplete({ session }: SessionCompleteProps) {
   const [feedback, setFeedback] = useState<CoachFeedback | null>(null)
+  const [thresholds, setThresholds] = useState<Thresholds>(DEFAULT_THRESHOLDS)
+
+  useEffect(() => {
+    let cancelled = false
+    loadThresholds().then((t) => !cancelled && setThresholds(t))
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   // Include this session even if it has not been saved yet.
   const saved = getSessions()
@@ -83,6 +101,31 @@ export function SessionComplete({ session }: SessionCompleteProps) {
                 >
                   <div className="h-full rounded-full bg-teal-700" style={{ width: `${Math.min(100, Math.max(0, p.formScore))}%` }} />
                 </div>
+                {hasAngles(p.rangeOfMotion) &&
+                  (() => {
+                    const check = checkPosition(thresholds, p.position, p.rangeOfMotion)
+                    return (
+                      <div className="mt-3">
+                        <p className="text-base font-medium text-teal-950">Angle check: {check.matchScore}% match</p>
+                        <ul className="mt-2 grid gap-2 sm:grid-cols-3">
+                          {check.joints.map((j) => {
+                            const st = STATUS_TEXT[j.status]
+                            return (
+                              <li key={j.joint} className={`rounded-xl p-3 text-base ${st.cls}`}>
+                                <span className="block font-semibold">
+                                  {j.joint.toUpperCase()} {Math.round(j.value)}° {st.icon}
+                                </span>
+                                <span className="block">
+                                  target {ruleText(j.rule)} · {st.label}
+                                </span>
+                              </li>
+                            )
+                          })}
+                        </ul>
+                        {check.cue && <p className="mt-2 text-base text-slate-800">Tip: {check.cue}.</p>}
+                      </div>
+                    )
+                  })()}
               </li>
             ))}
           </ul>

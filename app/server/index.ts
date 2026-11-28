@@ -104,6 +104,17 @@ app.get('/api/local-sheet', async (_req, res) => {
   }
 })
 
+// Angle thresholds spreadsheet (the source of truth for the per-position angle check).
+const THRESHOLDS_PATH = fileURLToPath(new URL('./data/CTS exercise angle thresholds - Exercises.csv', import.meta.url))
+
+app.get('/api/thresholds', async (_req, res) => {
+  try {
+    res.json({ exists: true, text: await readFile(THRESHOLDS_PATH, 'utf8') })
+  } catch {
+    res.json({ exists: false })
+  }
+})
+
 app.get('/api/health', (_request, response) => {
   response.json({ ok: true, service: 'handrehab-api', ai: !!ai })
 })

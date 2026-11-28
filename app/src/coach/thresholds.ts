@@ -1,0 +1,166 @@
+import { parseCsv, parseExercise } from '../data/csv'
+import type { RangeOfMotion, TendonPosition } from '../shared/types'
+
+/**
+ * Joint-angle targets for the five tendon-gliding positions.
+ * Source of truth: app/server/data/CTS exercise angle thresholds - Exercises.csv (served by /api/thresholds).
+ * The built-in defaults below mirror that file so the app still works if it cannot be read.
+ * Angles are flexion: 0° = straight, bigger = more bent.
+ */
+
+export interface Rule {
+  op: '<' | '>'
+  value: number
+}
+
+export interface PositionThreshold {
+  mcp: Rule
+  pip: Rule
+  dip: Rule
+  /** What to tell the user when a joint is off. */
+  cue: string
+  /** Extra degrees of "close" tolerance on the DIP joint (the CSV flags DIP as hard to track). */
+  dipExtraTolerance: number
+}
+
+export interface Thresholds {
+  /** Degrees within which a miss counts as "close" (yellow). */
+  closeBand: number
+  positions: Record<TendonPosition, PositionThreshold>
+  source: 'csv' | 'default'
+}
+
+const lt = (value: number): Rule => ({ op: '<', value })
+const gt = (value: number): Rule => ({ op: '>', value })
+
+export const DEFAULT_THRESHOLDS: Thresholds = {
+  closeBand: 15,
+  source: 'default',
+  positions: {
+    STRAIGHT: { mcp: lt(20), pip: lt(20), dip: lt(20), cue: 'Straighten all your fingers', dipExtraTolerance: 0 },
+    HOOK: { mcp: lt(30), pip: gt(70), dip: gt(45), cue: 'Keep your big knuckles straight — bend only the top two joints', dipExtraTolerance: 0 },
+    FULL_FIST: { mcp: gt(60), pip: gt(70), dip: gt(45), cue: 'Curl your fingertips all the way into your palm', dipExtraTolerance: 0 },
+    TABLETOP: { mcp: gt(60), pip: lt(30), dip: lt(30), cue: 'Keep your fingers straight — bend only at the big knuckles', dipExtraTolerance: 0 },
+    STRAIGHT_FIST: { mcp: gt(60), pip: gt(70), dip: lt(30), cue: 'Keep your fingertips straight while the other knuckles bend', dipExtraTolerance: 10 },
+  },
+}
+
+function parseRule(text: string | undefined): Rule | null {
+  const m = /^\s*([<>])\s*(\d+(?:\.\d+)?)/.exec(text ?? '')
+  return m ? { op: m[1] as '<' | '>', value: Number(m[2]) } : null
+}
+
+/** Reads the thresholds spreadsheet. Anything missing falls back to the defaults. */
+export function parseThresholdsCsv(text: string): Thresholds {
+  const rows = parseCsv(text)
+  const out: Thresholds = {
+    closeBand: DEFAULT_THRESHOLDS.closeBand,
+    source: 'csv',
+    positions: { ...DEFAULT_THRESHOLDS.positions },
+  }
+
+  const band = rows.find((r) => r[0]?.toLowerCase().includes('close band'))
+  const bandValue = Number(/(\d+(?:\.\d+)?)/.exec(band?.[1] ?? '')?.[1])
+  if (Number.isFinite(bandValue) && bandValue > 0) out.closeBand = bandValue
+
+  const headerIndex = rows.findIndex((r) => r[0]?.trim().toLowerCase() === 'exercise')
+  if (headerIndex < 0) return out
+  const header = rows[headerIndex].map((h) => h.trim().toLowerCase())
+  const col = (prefix: string) => header.findIndex((h) => h.startsWith(prefix))
+  const [cExercise, cStep, cMcp, cPip, cDip, cCue, cNotes] = [
+    col('exercise'),
+    col('position'),
+    col('mcp'),
+    col('pip'),
+    col('dip'),
+    col('cue'),
+    col('notes'),
+  ]
+
+  for (const r of rows.slice(headerIndex + 1)) {
+    if (r[cExercise]?.trim().toLowerCase() !== 'tendon gliding') continue
+    const position = parseExercise((r[cStep] ?? '').replace(/^\s*\d+\s*[.)]\s*/, ''))
+    if (!position) continue
+    const base = out.positions[position]
+    out.positions[position] = {
+      mcp: parseRule(r[cMcp]) ?? base.mcp,
+      pip: parseRule(r[cPip]) ?? base.pip,
+      dip: parseRule(r[cDip]) ?? base.dip,
+      cue: r[cCue]?.trim() || base.cue,
+      dipExtraTolerance: /extra tolerance/i.test(r[cNotes] ?? '') ? 10 : base.dipExtraTolerance,
+    }
+  }
+  return out
+}
+
+let cached: Promise<Thresholds> | null = null
+
+/** Loads the CSV once through the local server; resolves to the defaults on any failure. */
+export function loadThresholds(): Promise<Thresholds> {
+  cached ??= fetch('/api/thresholds')
+    .then((r) => (r.ok ? r.json() : null))
+    .then((d: { exists?: boolean; text?: string } | null) =>
+      d?.exists && typeof d.text === 'string' ? parseThresholdsCsv(d.text) : DEFAULT_THRESHOLDS,
+    )
+    .catch(() => DEFAULT_THRESHOLDS)
+  return cached
+}
+
+// ---------- Scoring ----------
+
+export type JointName = 'mcp' | 'pip' | 'dip'
+export type JointStatus = 'ok' | 'close' | 'off'
+
+export interface JointCheck {
+  joint: JointName
+  value: number
+  rule: Rule
+  status: JointStatus
+  /** 0-100 */
+  score: number
+}
+
+export interface PositionCheck {
+  joints: JointCheck[]
+  /** Mean joint score, 0-100. */
+  matchScore: number
+  /** Cue from the spreadsheet when any joint is off or close; otherwise null. */
+  cue: string | null
+}
+
+/**
+ * Score one joint against its rule. 100 when in target, falls to 50 at the edge of the close band, and to 0 at twice the band.
+ */
+export function checkJoint(joint: JointName, value: number, rule: Rule, band: number): JointCheck {
+  const passes = rule.op === '<' ? value < rule.value : value > rule.value
+  const distance = passes ? 0 : Math.abs(value - rule.value)
+  let score: number
+  let status: JointStatus
+  if (distance === 0) {
+    score = 100
+    status = 'ok'
+  } else if (distance <= band) {
+    score = 100 - 50 * (distance / band)
+    status = 'close'
+  } else {
+    score = Math.max(0, 50 - 50 * ((distance - band) / band))
+    status = 'off'
+  }
+  return { joint, value, rule, status, score: Math.round(score) }
+}
+
+/** Scores averaged joint angles for a position against the spreadsheet thresholds. */
+export function checkPosition(thresholds: Thresholds, position: TendonPosition, rom: RangeOfMotion): PositionCheck {
+  const t = thresholds.positions[position]
+  const joints: JointCheck[] = [
+    checkJoint('mcp', rom.mcp, t.mcp, thresholds.closeBand),
+    checkJoint('pip', rom.pip, t.pip, thresholds.closeBand),
+    checkJoint('dip', rom.dip, t.dip, thresholds.closeBand + t.dipExtraTolerance),
+  ]
+  const matchScore = Math.round(joints.reduce((n, j) => n + j.score, 0) / joints.length)
+  return { joints, matchScore, cue: joints.some((j) => j.status !== 'ok') ? t.cue : null }
+}
+
+/** True when the angles look recorded (imported sessions store zeros). */
+export const hasAngles = (rom: RangeOfMotion | undefined): rom is RangeOfMotion =>
+  !!rom && (rom.mcp > 0 || rom.pip > 0 || rom.dip > 0)

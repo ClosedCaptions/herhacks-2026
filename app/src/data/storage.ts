@@ -138,7 +138,7 @@ const POSITIONS: { position: TendonPosition; base: number; rom: [number, number,
   { position: 'HOOK', base: -4, rom: [10, 75, 55] },
   { position: 'FULL_FIST', base: -2, rom: [80, 95, 65] },
   { position: 'TABLETOP', base: -3, rom: [80, 8, 8] },
-  { position: 'STRAIGHT_FIST', base: -5, rom: [10, 85, 60] },
+  { position: 'STRAIGHT_FIST', base: -5, rom: [80, 90, 18] },
 ]
 
 export type DemoScenario = 'improving' | 'plateau' | 'worsening' | 'grip_drop' | 'new_user' | 'no_checkins'
