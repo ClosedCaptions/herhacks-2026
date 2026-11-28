@@ -104,7 +104,7 @@ export function ImagePicker({ exerciseId, exerciseName, onClose, onSaved }: Imag
 
           {tab === 'online' ? (
             <div role="tabpanel" id="panel-online" aria-labelledby="tab-online" className="mt-5">
-              {search.status === 'loading' && <p className="text-lg text-slate-700">Searching the web for pictures…</p>}
+              {search.status === 'loading' && <p className="text-lg text-slate-700">Searching the web and checking the pictures. This takes about 10 seconds…</p>}
               {search.status === 'error' && <p className="text-lg text-orange-900">The picture search is not available right now. You can upload a picture instead.</p>}
               {search.status === 'done' && !search.images.length && (
                 <p className="text-lg text-slate-700">No pictures were found. You can upload one instead.</p>
@@ -127,7 +127,7 @@ export function ImagePicker({ exerciseId, exerciseName, onClose, onSaved }: Imag
                     ))}
                   </ul>
                   <p className="mt-3 text-sm text-slate-600">
-                    Found via Nimble WebRouter → {PROVIDERS[search.provider ?? ''] ?? search.provider ?? 'web search'}. Pictures belong to their websites; use ones you are allowed to use.
+                    Found via Nimble WebRouter → {PROVIDERS[search.provider ?? ''] ?? search.provider ?? 'web search'}. AI keeps only clear pictures of a hand, so there may be just a few. Not what you want? Use the Upload tab. Pictures belong to their websites; use ones you are allowed to use.
                   </p>
                 </>
               )}

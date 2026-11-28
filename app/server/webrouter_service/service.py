@@ -204,69 +204,133 @@ def fallback(city: str, details: list[dict]) -> dict:
 
 
 # ---------- Exercise images ----------
-# WebRouter finds pages about the exercise; we then read each page's preview image (og:image).
+# WebRouter finds pages about the exercise; we then read the pictures on each page and keep the ones
+# that look like real instructional photos (not logos, banners or icons). The Node server then asks
+# Gemini to look at the best candidates and keep only pictures that really show the exercise.
 
-IMAGE_QUERIES = ["{city} hand therapy exercise", "{city} exercise how to photo"]
+IMAGE_QUERIES = ["{city} how to photos hand therapy", "{city} exercise instructions pictures"]
 UA = "Mozilla/5.0 (compatible; HandRehab/1.0; +local)"
-BAD_IMAGE = re.compile(r"(logo|sprite|favicon|icon|avatar|placeholder|blank|pixel|\.svg)", re.I)
+BAD_IMAGE = re.compile(
+    r"(logo|sprite|favicon|icon|avatar|gravatar|placeholder|blank|pixel|banner|header|footer|social|share|badge|button|"
+    r"advert|/ads?/|tracking|captcha|emoji|flag|arrow|star|rating|payment|thumbnail-default|default[-_]image|\.svg|\.gif)",
+    re.I,
+)
+GOOD_WORDS = ("hand", "finger", "fist", "thumb", "wrist", "glid", "tendon", "exercise", "stretch", "grip", "squeeze", "hook", "tabletop", "palm", "therapy")
+STOP = {"hand", "exercise", "exercises", "how", "to", "photo", "photos", "the", "a", "of", "and", "for", "pictures", "instructions"}
 
 
-class MetaImages(HTMLParser):
+def parse_dim(value: str) -> int | None:
+    m = re.match(r"\s*(\d+)", value or "")
+    return int(m.group(1)) if m else None
+
+
+class PageImages(HTMLParser):
+    """Collects candidate pictures from a page: the preview image plus the <img> tags."""
+
     def __init__(self) -> None:
         super().__init__()
-        self.found: list[str] = []
+        self.meta: list[str] = []
+        self.imgs: list[dict] = []
 
     def handle_starttag(self, tag, attrs):
         a = {k.lower(): (v or "") for k, v in attrs}
         if tag == "meta" and a.get("property", a.get("name", "")).lower() in ("og:image", "og:image:url", "twitter:image", "twitter:image:src"):
             if a.get("content"):
-                self.found.append(a["content"])
+                self.meta.append(a["content"])
         elif tag == "link" and a.get("rel", "").lower() == "image_src" and a.get("href"):
-            self.found.append(a["href"])
+            self.meta.append(a["href"])
+        elif tag == "img":
+            src = a.get("src") or a.get("data-src") or a.get("data-lazy-src") or a.get("data-original") or ""
+            srcset = a.get("srcset") or a.get("data-srcset") or ""
+            if srcset:  # use the largest candidate in the srcset
+                best, best_w = "", 0
+                for part in srcset.split(","):
+                    bits = part.strip().split()
+                    if bits:
+                        w = parse_dim(bits[1]) if len(bits) > 1 else 0
+                        if (w or 0) >= best_w:
+                            best, best_w = bits[0], w or 0
+                src = best or src
+            if src and not src.startswith("data:"):
+                self.imgs.append({"src": src, "alt": a.get("alt", ""), "w": parse_dim(a.get("width", "")), "h": parse_dim(a.get("height", ""))})
 
 
-def page_image(url: str) -> str | None:
-    """The preview image of a page, or None. Short timeout, first 400 KB only."""
+# Sites whose exercise pictures are full-body figures or heavily watermarked.
+BLOCKED_HOSTS = ("loadmuscle.com", "liftmanual.com", "bodybuilding.com", "muscleandstrength.com", "exrx.net", "gettyimages", "shutterstock", "alamy", "istockphoto")
+
+
+def score_image(url: str, alt: str, w: int | None, h: int | None, terms: list[str], is_meta: bool) -> float:
+    if any(b in urlparse(url).netloc.lower() for b in BLOCKED_HOSTS):
+        return -1
+    path = urlparse(url).path.lower()
+    if BAD_IMAGE.search(path) or not re.search(r"\.(jpe?g|png|webp)(\?|$)", url.lower() + "?"):
+        return -1
+    if (w and w < 160) or (h and h < 160):
+        return -1
+    text = f"{alt} {path}".lower()
+    score = 0.0
+    score += 3 * sum(1 for t in terms if t in text)
+    score += 1.5 * sum(1 for g in GOOD_WORDS if g in text)
+    if w and h and w >= 300 and h >= 200:
+        score += 2
+    if is_meta:
+        score += 1
+    return score
+
+
+def page_images(url: str, terms: list[str]) -> list[tuple[float, str]]:
+    """Scored candidate pictures on a page. Short timeout, first 500 KB only."""
     try:
         req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "text/html"})
-        with urllib.request.urlopen(req, timeout=3) as resp:
+        with urllib.request.urlopen(req, timeout=2.5) as resp:
             if "html" not in (resp.headers.get("Content-Type") or ""):
-                return None
-            html = resp.read(400_000).decode("utf-8", errors="ignore")
-        parser = MetaImages()
+                return []
+            html = resp.read(500_000).decode("utf-8", errors="ignore")
+        parser = PageImages()
         parser.feed(html)
-        for candidate in parser.found:
-            full = urljoin(url, candidate.strip())
-            if urlparse(full).scheme in ("http", "https") and not BAD_IMAGE.search(urlparse(full).path):
-                return full
     except Exception:
-        return None
-    return None
+        return []
+    scored: list[tuple[float, str]] = []
+    for src in parser.meta:
+        full = urljoin(url, src.strip())
+        sc = score_image(full, "", None, None, terms, True)
+        if sc >= 0 and urlparse(full).scheme in ("http", "https"):
+            scored.append((sc, full))
+    for im in parser.imgs:
+        full = urljoin(url, im["src"].strip())
+        sc = score_image(full, im["alt"], im["w"], im["h"], terms, False)
+        if sc >= 2 and urlparse(full).scheme in ("http", "https"):  # needs at least some relevance
+            scored.append((sc, full))
+    scored.sort(key=lambda x: -x[0])
+    return scored[:4]
 
 
 def exercise_images(query: str, force_fail: set[str]) -> dict:
     if WebRouter is None:
         return {"images": [], "provider": "none", "attempts": [], "attempt_details": [], "error": "WebRouter not installed"}
     out: dict = {}
-    worker = threading.Thread(target=run_search, args=(query, force_fail, out, IMAGE_QUERIES, 10, 5.0), daemon=True)
+    worker = threading.Thread(target=run_search, args=(query, force_fail, out, IMAGE_QUERIES, 12, 4.5), daemon=True)
     worker.start()
-    worker.join(5.0)
+    worker.join(4.5)
     results = out.get("results") or []
     details = out.get("attempts", [])
     if not results:
         return {"images": [], "provider": out.get("provider", "none"), "attempts": [a["provider"] for a in details], "attempt_details": details, "error": "search failed"}
-    with ThreadPoolExecutor(max_workers=10) as pool:
-        found = list(pool.map(lambda r: (r, page_image(r["url"])), results))
-    images, seen = [], set()
-    for r, img in found:
-        # Images already named in the search result first, then the page's preview image.
-        for candidate in [*r.get("images", []), img]:
-            if candidate and candidate not in seen and not BAD_IMAGE.search(urlparse(candidate).path):
-                seen.add(candidate)
-                images.append({"image_url": candidate, "page_url": r["url"], "title": r["title"]})
+    terms = [t for t in re.findall(r"[a-z]+", query.lower()) if t not in STOP and len(t) > 2]
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        per_page = list(pool.map(lambda r: (r, page_images(r["url"], terms)), results))
+    candidates: list[tuple[float, dict]] = []
+    seen: set[str] = set()
+    for r, imgs in per_page:
+        extra = [(2.0, u) for u in r.get("images", []) if not BAD_IMAGE.search(urlparse(u).path)]
+        for sc, img in [*extra, *imgs]:
+            if img not in seen:
+                seen.add(img)
+                candidates.append((sc, {"image_url": img, "page_url": r["url"], "title": r["title"]}))
+    candidates.sort(key=lambda c: -c[0])
     return {
         "query": query,
-        "images": images,
+        "images": [c[1] for c in candidates[:16]],
         "provider": out["provider"],
         "attempts": [a["provider"] for a in details],
         "attempt_details": details,

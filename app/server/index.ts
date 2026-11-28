@@ -419,16 +419,100 @@ app.post('/api/clinics', async (req, res) => {
 
 // ---------- Exercise images: find online (WebRouter) and a safe proxy for cropping ----------
 
+interface FoundImage {
+  image_url: string
+  page_url: string
+  title: string
+}
+
+const imageRankSchema = {
+  type: Type.OBJECT,
+  properties: {
+    ratings: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          index: { type: Type.INTEGER, description: 'The image number as given' },
+          shows_hand_exercise: { type: Type.BOOLEAN, description: 'A human hand or hands clearly demonstrating a hand, finger or wrist exercise or pose' },
+          hand_is_main_subject: { type: Type.BOOLEAN, description: 'The hand fills most of the picture (a close-up), not a small part of a full-body figure' },
+          has_watermark_or_branding: { type: Type.BOOLEAN, description: 'A visible watermark, website name, logo or advert overlay' },
+          matches_exercise: { type: Type.BOOLEAN, description: 'Shows this specific exercise' },
+          score: { type: Type.INTEGER, description: '0 to 10: clear, well lit, hand fully visible, little text overlay' },
+        },
+        required: ['index', 'shows_hand_exercise', 'hand_is_main_subject', 'has_watermark_or_branding', 'matches_exercise', 'score'],
+      },
+    },
+  },
+  required: ['ratings'],
+}
+
+/** Gemini looks at the candidate pictures and keeps only real, clear demonstrations of the exercise. */
+async function pickGoodImages(exercise: string, candidates: FoundImage[]): Promise<FoundImage[] | null> {
+  if (!ai) return null
+  const downloaded = (
+    await Promise.all(
+      candidates.slice(0, 14).map(async (c) => {
+        try {
+          const { type, buf } = await fetchPublicImage(c.image_url, 3000)
+          return buf.length >= 6_000 && buf.length <= 1_200_000 ? { c, type, buf } : null
+        } catch {
+          return null
+        }
+      }),
+    )
+  )
+    .filter((x): x is { c: FoundImage; type: string; buf: Buffer } => x !== null)
+    .slice(0, 10)
+  if (!downloaded.length) return null
+
+  const parts: object[] = [
+    {
+      text:
+        `You choose pictures for a hand-therapy exercise app. The exercise is: "${exercise}". ` +
+        'For each numbered image decide: does it clearly show a real human hand or hands demonstrating a hand, finger or wrist exercise or pose (a photo or a clear illustration)? ' +
+        'Reject logos, banners, icons, faces, full-body figures (a whole person standing or a muscle diagram), text-only graphics, product adverts, equipment-only shots and unrelated stock photos. ' +
+        'The hand should be the main subject, as a close-up. Flag any watermark, website name or branding. ' +
+        'Also say whether it matches this specific exercise, and give a quality score from 0 to 10 (clear, well lit, hand fully visible, plain background, little text).',
+    },
+  ]
+  downloaded.forEach((d, i) => {
+    parts.push({ text: `Image ${i}:` }, { inlineData: { mimeType: d.type, data: d.buf.toString('base64') } })
+  })
+  try {
+    const out = await generate([{ role: 'user', parts }], imageRankSchema, 8000)
+    const ratings = (Array.isArray((out as any).ratings) ? (out as any).ratings : []) as {
+      index: number
+      shows_hand_exercise: boolean
+      hand_is_main_subject: boolean
+      has_watermark_or_branding: boolean
+      matches_exercise: boolean
+      score: number
+    }[]
+    const good = ratings
+      .filter((r) => Number.isInteger(r.index) && downloaded[r.index] && r.shows_hand_exercise === true && r.hand_is_main_subject === true && r.has_watermark_or_branding !== true && Number(r.score) >= 6)
+      .sort((x, y) => Number(y.matches_exercise) - Number(x.matches_exercise) || y.score - x.score)
+    return good.slice(0, 9).map((r) => downloaded[r.index].c)
+  } catch (err) {
+    console.warn('image check failed:', err instanceof Error ? err.message.slice(0, 120) : err)
+    return null
+  }
+}
+
 app.post('/api/exercise-images', async (req, res) => {
   const q = typeof req.body?.q === 'string' ? req.body.q.replace(/[^\p{L}\p{N} .,'-]/gu, ' ').trim().slice(0, 80) : ''
   if (!q) return res.status(400).json({ error: 'q required' })
   const forceFail = typeof req.body?.force_fail === 'string' ? req.body.force_fail.replace(/[^a-z0-9,-]/gi, '').slice(0, 80) : ''
   try {
     const r = await fetch(`${WR_URL}/exercise-images?q=${encodeURIComponent(q)}${forceFail ? `&force_fail=${encodeURIComponent(forceFail)}` : ''}`, {
-      signal: AbortSignal.timeout(13000),
+      signal: AbortSignal.timeout(12000),
     })
     if (!r.ok) throw new Error(`HTTP ${r.status}`)
-    res.json(await r.json())
+    const found = (await r.json()) as { images?: FoundImage[] } & Record<string, unknown>
+    const candidates = Array.isArray(found.images) ? found.images : []
+    const checked = await pickGoodImages(q.replace(/ hand exercise$/i, ''), candidates)
+    // If the check could not run (no key, timeout), fall back to the best-scored candidates.
+    res.json({ ...found, images: checked ?? candidates.slice(0, 9), checked: checked !== null })
   } catch {
     res.json({ images: [], provider: 'none', attempts: [], attempt_details: [], error: 'The image search is not available right now.' })
   }
@@ -456,29 +540,35 @@ async function assertPublicUrl(raw: string): Promise<URL> {
 
 const MAX_IMAGE_BYTES = 6_000_000
 
+/** Downloads a public image (http/https only, every redirect re-checked). Throws on anything unsafe or unsupported. */
+async function fetchPublicImage(raw: string, timeoutMs = 9000): Promise<{ type: string; buf: Buffer }> {
+  let url = await assertPublicUrl(raw)
+  let response: Response | null = null
+  for (let hop = 0; hop < 4; hop++) {
+    response = await fetch(url, {
+      redirect: 'manual',
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; HandRehab/1.0)', Accept: 'image/*' },
+    })
+    const next = response.headers.get('location')
+    if (response.status >= 300 && response.status < 400 && next) {
+      url = await assertPublicUrl(new URL(next, url).toString())
+      continue
+    }
+    break
+  }
+  if (!response || !response.ok) throw new Error('image unavailable')
+  const type = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
+  if (!/^image\/(jpeg|png|webp|gif)$/.test(type)) throw new Error('not a supported image')
+  const buf = Buffer.from(await response.arrayBuffer())
+  if (buf.length > MAX_IMAGE_BYTES) throw new Error('image too large')
+  return { type, buf }
+}
+
 // Same-origin copy of a web image, so the browser can crop it on a canvas without CORS problems.
 app.get('/api/image-proxy', async (req, res) => {
   try {
-    let url = await assertPublicUrl(String(req.query.url ?? ''))
-    let response: Response | null = null
-    for (let hop = 0; hop < 4; hop++) {
-      response = await fetch(url, {
-        redirect: 'manual',
-        signal: AbortSignal.timeout(9000),
-        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; HandRehab/1.0)', Accept: 'image/*' },
-      })
-      const next = response.headers.get('location')
-      if (response.status >= 300 && response.status < 400 && next) {
-        url = await assertPublicUrl(new URL(next, url).toString()) // re-check every redirect
-        continue
-      }
-      break
-    }
-    if (!response || !response.ok) return res.status(502).json({ error: 'image unavailable' })
-    const type = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
-    if (!/^image\/(jpeg|png|webp|gif)$/.test(type)) return res.status(415).json({ error: 'not a supported image' })
-    const buf = Buffer.from(await response.arrayBuffer())
-    if (buf.length > MAX_IMAGE_BYTES) return res.status(413).json({ error: 'image too large' })
+    const { type, buf } = await fetchPublicImage(String(req.query.url ?? ''))
     res.setHeader('Content-Type', type)
     res.setHeader('Cache-Control', 'private, max-age=3600')
     res.send(buf)
