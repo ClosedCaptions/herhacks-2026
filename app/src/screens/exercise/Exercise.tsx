@@ -15,6 +15,15 @@ const POSITION_INSTRUCTIONS: Record<TendonPosition, string> = {
 
 const DEBUG_FINGERS = ['index', 'middle', 'ring', 'little'] as const
 
+interface HoldDebugState {
+  detected: TendonPosition | 'UNKNOWN'
+  similarity: number
+  trackingValid: boolean
+  eligible: boolean
+  blockedReason: string
+  elapsedMs: number
+}
+
 export interface ExerciseProps {
   onComplete: () => void
   onExit: () => void
@@ -35,11 +44,13 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
   const [handedness, setHandedness] = useState<Handedness>('Right')
   const [replayToken, setReplayToken] = useState(0)
   const [renderer, setRenderer] = useState<'rigged' | 'tubes'>('rigged')
+  const [holdDebug, setHoldDebug] = useState<HoldDebugState>({ detected: 'UNKNOWN', similarity: 0, trackingValid: false, eligible: false, blockedReason: 'Place one hand in view.', elapsedMs: 0 })
   const poseTestMode = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('poseTest')
   const debugAngleMode = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('debugAngles')
-  const stabilizer = useRef(new PositionStabilizer(4))
+  const targetStabilizer = useRef(new PositionStabilizer(4))
   const holdTimer = useRef(new HoldTimer(holdDurationMs))
   const sequence = useRef(new SequenceCounter(POSITIONS))
+  const lastFrameTimestamp = useRef(0)
 
   const target = POSITIONS[targetIndex]
   const referenceHand = useMemo(() => createReferenceHand(target, handedness), [target, handedness])
@@ -55,10 +66,11 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
     setTrackedHand(hand)
     if (hand && hand.handedness !== 'Unknown') setHandedness(hand.handedness)
     if (!hand || paused) {
-      stabilizer.current.reset()
+      targetStabilizer.current.reset()
       holdTimer.current.reset()
       setAnalysis(null)
       setHoldProgress(0)
+      setHoldDebug({ detected: 'UNKNOWN', similarity: 0, trackingValid: Boolean(hand), eligible: false, blockedReason: paused ? 'Exercise is paused.' : 'Tracking lost — place one hand in view.', elapsedMs: 0 })
       return
     }
 
@@ -75,17 +87,32 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
       feedback: targetFit.feedback,
       jointColors: targetFit.jointColors,
     }
-    const stablePosition = stabilizer.current.update(detected.position)
-    const isCorrect = stablePosition === target && detected.position === target && targetFit.score >= 58
-    const hold = holdTimer.current.update(frame.timestamp, isCorrect)
+    const targetCandidate = targetFit.position === target ? target : 'UNKNOWN'
+    const stableTarget = targetStabilizer.current.update(targetCandidate)
+    const isCorrect = stableTarget === target && targetFit.score >= 58
+    const timestamp = Number.isFinite(frame.timestamp) && frame.timestamp > lastFrameTimestamp.current
+      ? frame.timestamp
+      : performance.now()
+    lastFrameTimestamp.current = timestamp
+    const hold = holdTimer.current.update(timestamp, isCorrect)
+    const blockedReason = !targetFit.angles.valid
+      ? 'Joint angles are not valid yet.'
+      : targetFit.score < 58
+        ? `Target similarity is ${targetFit.score}% (needs 58%).`
+        : targetFit.position !== target
+          ? `Detected ${positionLabel(detected.position).toLowerCase()}, not ${positionLabel(target).toLowerCase()}.`
+          : stableTarget !== target
+            ? 'Waiting for the target pose to be stable.'
+            : 'Hold active.'
     setAnalysis(result)
     setHoldProgress(hold.progress)
+    setHoldDebug({ detected: detected.position, similarity: targetFit.score, trackingValid: true, eligible: isCorrect, blockedReason, elapsedMs: hold.elapsedMs })
 
     if (hold.completed) {
       const next = sequence.current.completeCurrent(target)
       if (next.advanced) {
         holdTimer.current.reset()
-        stabilizer.current.reset()
+        targetStabilizer.current.reset()
         setHoldProgress(0)
         setCompletedSequences(next.sequences)
         setPositionHolds((value) => value + 1)
@@ -97,14 +124,14 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
 
   const togglePause = () => {
     holdTimer.current.reset()
-    stabilizer.current.reset()
+    targetStabilizer.current.reset()
     setHoldProgress(0)
     setPaused((value) => !value)
   }
 
   const selectTestPose = (index: number) => {
     holdTimer.current.reset()
-    stabilizer.current.reset()
+    targetStabilizer.current.reset()
     setHoldProgress(0)
     setAnalysis(null)
     setTargetIndex(index)
@@ -142,7 +169,7 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
 
       {poseTestMode && <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-dashed border-orange-300 bg-orange-50 px-4 py-3 text-sm" aria-label="Temporary pose test controls"><span className="font-semibold text-orange-900">Pose test mode</span>{POSITIONS.map((position, index) => <button key={position} type="button" className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold ${index === targetIndex ? 'bg-orange-600 text-white' : 'bg-white text-orange-900 ring-1 ring-orange-300'}`} onClick={() => selectTestPose(index)}>{index + 1}. {position.replace('_', ' ')}</button>)}</div>}
 
-      {debugAngleMode && <div className="overflow-x-auto rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-4 text-xs text-slate-700" aria-label="Temporary joint angle debugging"><p className="font-semibold text-slate-900">Debug angles · included/raw → flexion</p><p className="mt-1 text-slate-500">MediaPipe world landmarks: 0° flexion is a straight joint; 180° is fully folded. MCP uses wrist → MCP → PIP, PIP uses MCP → PIP → DIP, DIP uses PIP → DIP → tip.</p><table className="mt-3 min-w-full text-left"><thead><tr className="border-b border-slate-200"><th className="py-1 pr-4">Finger</th><th className="py-1 pr-4">MCP</th><th className="py-1 pr-4">PIP</th><th className="py-1">DIP</th></tr></thead><tbody>{DEBUG_FINGERS.map((finger) => { const angles = analysis?.angles.fingers[finger]; const format = (value: number | null | undefined) => value == null ? '—' : `${Math.round(180 - value)}° → ${Math.round(value)}°`; return <tr key={finger} className="border-b border-slate-100"><th className="py-1 pr-4 capitalize">{finger}</th><td className="py-1 pr-4">{format(angles?.mcp)}</td><td className="py-1 pr-4">{format(angles?.pip)}</td><td className="py-1">{format(angles?.dip)}</td></tr> })}</tbody></table></div>}
+      {debugAngleMode && <div className="overflow-x-auto rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-4 text-xs text-slate-700" aria-label="Temporary joint angle debugging"><p className="font-semibold text-slate-900">Tracking debug</p><div className="mt-2 grid gap-1 sm:grid-cols-2 lg:grid-cols-4"><span>Target: <strong>{positionLabel(target)}</strong></span><span>Detected: <strong>{positionLabel(holdDebug.detected)}</strong></span><span>Similarity: <strong>{holdDebug.similarity}%</strong></span><span>Tracking valid: <strong>{holdDebug.trackingValid ? 'yes' : 'no'}</strong></span><span>Hold eligible: <strong>{holdDebug.eligible ? 'yes' : 'no'}</strong></span><span>Elapsed: <strong>{Math.round(holdDebug.elapsedMs)} ms</strong></span><span className="sm:col-span-2">Timer: <strong>{holdDebug.blockedReason}</strong></span></div><p className="mt-3 font-semibold text-slate-900">Angles · included/raw → flexion</p><p className="mt-1 text-slate-500">MediaPipe world landmarks: 0° flexion is a straight joint; 180° is fully folded. MCP uses wrist → MCP → PIP, PIP uses MCP → PIP → DIP, DIP uses PIP → DIP → tip.</p><table className="mt-3 min-w-full text-left"><thead><tr className="border-b border-slate-200"><th className="py-1 pr-4">Finger</th><th className="py-1 pr-4">MCP</th><th className="py-1 pr-4">PIP</th><th className="py-1">DIP</th></tr></thead><tbody>{DEBUG_FINGERS.map((finger) => { const angles = analysis?.angles.fingers[finger]; const format = (value: number | null | undefined) => value == null ? '—' : `${Math.round(180 - value)}° → ${Math.round(value)}°`; return <tr key={finger} className="border-b border-slate-100"><th className="py-1 pr-4 capitalize">{finger}</th><td className="py-1 pr-4">{format(angles?.mcp)}</td><td className="py-1 pr-4">{format(angles?.pip)}</td><td className="py-1">{format(angles?.dip)}</td></tr> })}</tbody></table></div>}
 
       <div className="grid items-stretch gap-4 xl:grid-cols-3">
         <HandTrackingPreview autoStart onFrame={handleFrame} jointColors={analysis?.jointColors} />

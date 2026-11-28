@@ -23,7 +23,6 @@ const LANDMARK_SMOOTHING = 0.28
 const FRAME_SMOOTHING = 0.12
 const TARGET_HAND_HEIGHT = 1.62
 const JOINT_INDICES = [5, 9, 13, 17]
-const PALM_CONNECTIONS = new Set(['0-5', '0-9', '0-13', '0-17', '5-9', '9-13', '13-17'])
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
@@ -62,51 +61,12 @@ function getSceneFrame(landmarks: HandPoint[]): SceneFrame {
   }
 }
 
-function segmentRadii(start: number, end: number): [number, number] {
-  if (PALM_CONNECTIONS.has(`${start}-${end}`)) return [0.12, 0.095]
-  if (start === 0) return [0.085, 0.065]
-  if (JOINT_INDICES.includes(start)) return [0.062, 0.047]
-  return [0.05, 0.037]
-}
-
-function createPalmGeometry(): THREE.BufferGeometry {
-  const geometry = new THREE.BufferGeometry()
-  geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(12 * 3), 3))
-  geometry.setIndex([
-    10, 0, 1, 10, 1, 2, 10, 2, 3, 10, 3, 4,
-    11, 6, 5, 11, 7, 6, 11, 8, 7, 11, 9, 8,
-    0, 5, 6, 0, 6, 1, 1, 6, 7, 1, 7, 2,
-    2, 7, 8, 2, 8, 3, 3, 8, 9, 3, 9, 4,
-  ])
-  return geometry
-}
-
-function updatePalmGeometry(geometry: THREE.BufferGeometry, points: THREE.Vector3[]): void {
-  const anchors = [points[0], points[17], points[13], points[9], points[5]]
-  if (anchors.some((point) => !point)) return
-  const center = anchors.reduce((sum, point) => sum.add(point.clone()), new THREE.Vector3()).multiplyScalar(0.2)
-  const normal = new THREE.Vector3().crossVectors(anchors[3].clone().sub(anchors[0]), anchors[1].clone().sub(anchors[0])).normalize()
-  if (normal.lengthSq() === 0) normal.set(0, 0, 1)
-  const thickness = 0.065
-  const positions = geometry.getAttribute('position').array as Float32Array
-  anchors.forEach((point, index) => {
-    const top = point.clone().addScaledVector(normal, thickness)
-    const bottom = point.clone().addScaledVector(normal, -thickness)
-    positions[index * 3] = top.x
-    positions[index * 3 + 1] = top.y
-    positions[index * 3 + 2] = top.z
-    positions[(index + 5) * 3] = bottom.x
-    positions[(index + 5) * 3 + 1] = bottom.y
-    positions[(index + 5) * 3 + 2] = bottom.z
-  })
-  positions[30] = center.x + normal.x * thickness
-  positions[31] = center.y + normal.y * thickness
-  positions[32] = center.z + normal.z * thickness
-  positions[33] = center.x - normal.x * thickness
-  positions[34] = center.y - normal.y * thickness
-  positions[35] = center.z - normal.z * thickness
-  geometry.getAttribute('position').needsUpdate = true
-  geometry.computeVertexNormals()
+function segmentRadii(start: number): [number, number] {
+  // Every connection is a real MediaPipe bone. Keep one uniform hand scale;
+  // only the small visual radius varies by anatomical joint type.
+  if (start === 0) return [0.035, 0.028]
+  if (JOINT_INDICES.includes(start)) return [0.028, 0.023]
+  return [0.022, 0.018]
 }
 
 interface HandTubesModelProps {
@@ -126,10 +86,7 @@ function HandTubesModel({ hand, variant, jointColors, replayToken = 0, replayFro
   const center = useRef(new THREE.Vector3())
   const hasFrame = useRef(false)
   const targets = useMemo(() => Array.from({ length: 21 }, () => new THREE.Vector3()), [])
-  const palmGeometry = useMemo(() => createPalmGeometry(), [])
   const replay = useRef<{ from: THREE.Vector3[]; startedAt: number } | null>(null)
-
-  useEffect(() => () => palmGeometry.dispose(), [palmGeometry])
 
   useEffect(() => {
     if (!replayToken || !replayFrom) return
@@ -169,7 +126,6 @@ function HandTubesModel({ hand, variant, jointColors, replayToken = 0, replayFro
     if (replay.current && replayProgress >= 1) replay.current = null
     if (smoothed.current.length < 21) return
 
-    updatePalmGeometry(palmGeometry, smoothed.current)
     const axis = new THREE.Vector3(0, 1, 0)
     const direction = new THREE.Vector3()
     const midpoint = new THREE.Vector3()
@@ -194,18 +150,8 @@ function HandTubesModel({ hand, variant, jointColors, replayToken = 0, replayFro
 
   return (
     <group>
-      <mesh geometry={palmGeometry}>
-        <meshStandardMaterial
-          color={variant === 'live' ? '#197f79' : variant === 'reference' ? '#78bcb1' : '#4dbeb2'}
-          roughness={0.8}
-          metalness={0.02}
-          transparent={variant === 'ghost'}
-          opacity={variant === 'ghost' ? 0.18 : 1}
-          side={THREE.DoubleSide}
-        />
-      </mesh>
       {HAND_CONNECTIONS.map(([start, end], index) => {
-        const [startRadius, endRadius] = segmentRadii(start, end)
+        const [startRadius, endRadius] = segmentRadii(start)
         return (
           <mesh key={`segment-${start}-${end}`} ref={(node) => { segments.current[index] = node }}>
             <cylinderGeometry args={[endRadius, startRadius, 1, 18, 4]} />
@@ -221,7 +167,7 @@ function HandTubesModel({ hand, variant, jointColors, replayToken = 0, replayFro
       })}
       {Array.from({ length: 21 }, (_, index) => (
         <mesh key={`joint-${index}`} ref={(node) => { joints.current[index] = node }}>
-          <sphereGeometry args={[index === 0 ? 0.09 : JOINT_INDICES.includes(index) ? 0.07 : 0.052, 18, 18]} />
+          <sphereGeometry args={[index === 0 ? 0.045 : JOINT_INDICES.includes(index) ? 0.034 : 0.027, 16, 16]} />
           <meshStandardMaterial
             color={jointColors?.[index] ?? (variant === 'live' ? '#287f7a' : variant === 'reference' ? '#eff8ee' : '#9bf0e4')}
             roughness={0.7}

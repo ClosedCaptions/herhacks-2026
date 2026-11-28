@@ -165,7 +165,12 @@ function updateRig(rig: RigState, group: THREE.Group, hand: TrackedHand, variant
     const restDirectionParent = restChildDirection.clone().applyQuaternion(restLocalQuaternion).normalize()
     const deltaLocal = new THREE.Quaternion().setFromUnitVectors(restDirectionParent, targetDirectionParent)
     const desiredLocal = deltaLocal.multiply(restLocalQuaternion.clone())
-    bone.quaternion.slerp(desiredLocal, MOTION_SMOOTHING)
+    // Bones were restored to bind pose above, so apply this frame's complete
+    // local solution. Slerping here would leave every joint part-way between
+    // rest and target while the landmark classifier evaluates the full pose.
+    // That mismatch is especially visible at PIP/DIP joints and looks like
+    // fingers folding from the wrong segment.
+    bone.quaternion.copy(desiredLocal)
     group.updateMatrixWorld(true)
   }
 

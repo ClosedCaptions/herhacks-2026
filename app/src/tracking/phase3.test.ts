@@ -43,10 +43,16 @@ equal(stabilizer.update('UNKNOWN'), 'UNKNOWN')
 const timer = new HoldTimer(1000)
 equal(timer.update(0, true).progress, 0)
 equal(timer.update(500, true).completed, false)
+equal(timer.update(500, true).elapsedMs, 500, 'hold elapsed time should come from timestamps')
 equal(timer.update(1000, true).completed, true)
 equal(timer.update(1500, true).completed, false, 'a hold completes only once')
 equal(timer.update(1600, false).progress, 0, 'lost tracking resets the hold')
 equal(timer.update(1700, true, true).progress, 0, 'paused tracking cannot advance the hold')
+equal(timer.update(1600, true).elapsedMs, 0, 'a backwards timestamp resets the hold')
+
+// Target-fit evaluation must remain independent of the selected target.
+equal(classifyHand(tracked(straight), 'STRAIGHT').position, 'STRAIGHT')
+ok(classifyHand(tracked(straight), 'HOOK').position !== 'HOOK', 'straight landmarks must not satisfy a hook target')
 
 const sequence = new SequenceCounter(['STRAIGHT', 'HOOK'])
 equal(sequence.completeCurrent('HOOK').advanced, false)

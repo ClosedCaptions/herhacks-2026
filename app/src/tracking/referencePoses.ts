@@ -40,6 +40,19 @@ function shortestAngleDelta(from: number, to: number): number {
   return ((to - from + 540) % 360) - 180
 }
 
+function retargetMcpFlexion(mcp: number | null, pip: number | null, dip: number | null): number {
+  if (mcp == null) return 0
+  // The wrist-to-MCP angle includes the natural fan-out of an open hand. A
+  // straight hand therefore must not be sent to the rig as MCP curl. Keep
+  // that splay in the palm orientation and reserve MCP flexion for a real
+  // knuckle bend. The tabletop pose is the intentional exception.
+  const straightLike = (pip ?? 0) < 35 && (dip ?? 0) < 35
+  if (straightLike && mcp < 70) return 0
+  // Hook fingers keep their knuckles extended while PIP/DIP curl.
+  if ((pip ?? 0) >= 45 && (dip ?? 0) >= 25 && mcp < 70) return 0
+  return Math.max(0, Math.min(120, mcp - 18))
+}
+
 function makeCanonicalPose(position: TendonPosition): ReferencePosePoint[] {
   const points = Array.from({ length: 21 }, () => point(0, 0, 0))
   points[0] = point(0, 0, 0.02)
@@ -100,10 +113,11 @@ function makeAngleDrivenPose(angles: FingerAngleSet): ReferencePosePoint[] {
     const straightHeading = (Math.atan2(baseX, -FINGER_BASE_Y) * 180) / Math.PI
     const palmHeading = (Math.atan2(-baseX, -1) * 180) / Math.PI + 360
     const finger = angles[fingers[fingerIndex]]
-    const mcp = Math.max(0, Math.min(120, finger.mcp ?? 0))
+    const rawMcp = Math.max(0, Math.min(120, finger.mcp ?? 0))
     const pip = Math.max(0, Math.min(120, finger.pip ?? 0))
     const dip = Math.max(0, Math.min(80, finger.dip ?? 0))
-    const isTabletop = mcp >= 38 && pip < 35 && dip < 38
+    const mcp = retargetMcpFlexion(rawMcp, pip, dip)
+    const isTabletop = rawMcp >= 38 && pip < 35 && dip < 38
     const compactHeading = straightHeading + shortestAngleDelta(straightHeading, palmHeading) * 0.7 * (mcp / 120)
     const headings = isTabletop ? [straightHeading, straightHeading, straightHeading] : [compactHeading, compactHeading, compactHeading]
     const depthHeadings = isTabletop ? [mcp, mcp, mcp] : [0, pip, Math.min(160, pip + dip)]
