@@ -2,6 +2,7 @@ import type { PositionResult, Session, Symptoms, TendonPosition } from '../share
 
 const SESSIONS_KEY = 'handrehab:v1:sessions'
 const GOAL_KEY = 'handrehab:v1:goal'
+const CHECKINS_KEY = 'handrehab:v1:checkins'
 
 export interface Goal {
   sessions_per_day: number
@@ -39,12 +40,53 @@ function readAll(): Session[] {
 export function saveSession(session: Session): void {
   const others = readAll().filter((s) => s.id !== session.id)
   write(SESSIONS_KEY, sortByDate([...others, session]))
+  dropCheckInsCoveredBy(session)
 }
 
 /** Oldest first. */
 export function getSessions(): Session[] {
   return sortByDate(readAll())
 }
+
+// ---------- Stand-alone check-ins ----------
+// A check-in is saved as soon as the user submits it, so it shows on the dashboard even if no
+// exercise follows. When a session with the same answers is saved later, the duplicate is dropped.
+
+export interface CheckInRecord {
+  id: string
+  recordedAt: string
+  symptoms: Symptoms
+}
+
+export function getCheckIns(): CheckInRecord[] {
+  const data = read<CheckInRecord[]>(CHECKINS_KEY)
+  return (Array.isArray(data) ? [...data] : []).sort((a, b) => a.recordedAt.localeCompare(b.recordedAt))
+}
+
+export function saveCheckIn(symptoms: Symptoms): void {
+  const now = new Date().toISOString()
+  write(CHECKINS_KEY, [...getCheckIns(), { id: `checkin-${now}`, recordedAt: now, symptoms }])
+}
+
+const sameSymptoms = (a?: Symptoms, b?: Symptoms) =>
+  !!a &&
+  !!b &&
+  a.tingling === b.tingling &&
+  a.numbness === b.numbness &&
+  a.pain === b.pain &&
+  a.wokeAtNight === b.wokeAtNight
+
+function dropCheckInsCoveredBy(session: Session): void {
+  const end = new Date(session.completedAt).getTime()
+  const kept = getCheckIns().filter((c) => {
+    const age = end - new Date(c.recordedAt).getTime()
+    const near = age >= -60_000 && age <= 3 * 60 * 60 * 1000
+    return !(near && (sameSymptoms(c.symptoms, session.symptomsBefore) || sameSymptoms(c.symptoms, session.symptomsAfter)))
+  })
+  write(CHECKINS_KEY, kept)
+}
+
+// ---------- Goal ----------
 
 export function getGoal(): Goal {
   const g = read<Partial<Goal>>(GOAL_KEY)
@@ -62,6 +104,7 @@ export function clearAll(): void {
   try {
     localStorage.removeItem(SESSIONS_KEY)
     localStorage.removeItem(GOAL_KEY)
+    localStorage.removeItem(CHECKINS_KEY)
   } catch {
     // ignore
   }
@@ -91,28 +134,134 @@ const POSITIONS: { position: TendonPosition; base: number; rom: [number, number,
   { position: 'STRAIGHT_FIST', base: -5, rom: [10, 85, 60] },
 ]
 
-const DEMO_DAYS = 14
+export type DemoScenario = 'improving' | 'plateau' | 'worsening' | 'grip_drop' | 'new_user' | 'no_checkins'
 
-export function loadDemoData(): void {
-  const rand = mulberry32(2026)
+interface ScenarioDef {
+  label: string
+  description: string
+  days: number
+  /** false = no symptom check-ins at all. */
+  symptoms: boolean
+  noise: number
+  // t runs from 0 (oldest day) to 1 (today).
+  tingling: (t: number) => number
+  numbness: (t: number) => number
+  pain: (t: number) => number
+  wake: (t: number) => number // probability 0-1
+  form: (t: number) => number
+  reps: (t: number) => number
+  /** Max grip in kg, or undefined for no grip data that day. */
+  grip?: (t: number, i: number) => number | undefined
+}
+
+export const DEMO_SCENARIOS: Record<DemoScenario, ScenarioDef> = {
+  improving: {
+    label: 'Improving (14 days)',
+    description: 'Tingling 7 → 3, form 55 → 85, grip on half the days.',
+    days: 14,
+    symptoms: true,
+    noise: 0.6,
+    tingling: (t) => 7 - 4.4 * t,
+    numbness: (t) => 6 - 3 * t,
+    pain: (t) => 5 - 2.5 * t,
+    wake: (t) => (t < 0.45 ? 0.7 : 0.1),
+    form: (t) => 58 + 30 * t,
+    reps: (t) => 4 + 3 * t,
+    grip: (t, i) => (i % 2 === 0 ? 15 + 6 * t : undefined),
+  },
+  plateau: {
+    label: 'Plateau (stuck)',
+    description: 'Symptoms and form flat for two weeks.',
+    days: 14,
+    symptoms: true,
+    noise: 0.25,
+    tingling: () => 5,
+    numbness: () => 4,
+    pain: () => 3,
+    wake: () => 0.35,
+    form: () => 70,
+    reps: () => 5,
+    grip: (_t, i) => (i % 3 === 0 ? 17 : undefined),
+  },
+  worsening: {
+    label: 'Worsening (safety flag)',
+    description: 'Numbness reaches 9, symptoms rise, grip falls. Triggers the doctor card.',
+    days: 14,
+    symptoms: true,
+    noise: 0.25,
+    tingling: (t) => 3 + 5 * t,
+    numbness: (t) => 3 + 6 * t,
+    pain: (t) => 2 + 5 * t,
+    wake: (t) => 0.2 + 0.7 * t,
+    form: (t) => 80 - 20 * t,
+    reps: (t) => 6 - 2 * t,
+    grip: (t, i) => (i % 2 === 0 ? 22 - 9 * t : undefined),
+  },
+  grip_drop: {
+    label: 'Grip strength drop',
+    description: 'Mild, stable symptoms, but grip falls more than 25% from its best.',
+    days: 14,
+    symptoms: true,
+    noise: 0.3,
+    tingling: () => 3,
+    numbness: () => 2,
+    pain: () => 2,
+    wake: () => 0.1,
+    form: (t) => 72 + 8 * t,
+    reps: () => 6,
+    grip: (t, i) => (i % 2 === 0 ? 22 - 9 * t : undefined),
+  },
+  new_user: {
+    label: 'New user (3 sessions)',
+    description: 'Only three early sessions, no grip data.',
+    days: 3,
+    symptoms: true,
+    noise: 0.5,
+    tingling: (t) => 6 - t,
+    numbness: (t) => 5 - t,
+    pain: (t) => 4 - t,
+    wake: () => 0.6,
+    form: (t) => 52 + 10 * t,
+    reps: () => 4,
+  },
+  no_checkins: {
+    label: 'No check-ins (skipped)',
+    description: 'Sessions with no symptom data. Tests missing-data handling.',
+    days: 10,
+    symptoms: false,
+    noise: 0.5,
+    tingling: () => 0,
+    numbness: () => 0,
+    pain: () => 0,
+    wake: () => 0,
+    form: (t) => 60 + 20 * t,
+    reps: (t) => 4 + 2 * t,
+  },
+}
+
+export function loadDemoData(scenario: DemoScenario = 'improving'): void {
+  const def = DEMO_SCENARIOS[scenario]
+  const rand = mulberry32(2026 + Object.keys(DEMO_SCENARIOS).indexOf(scenario))
   const noise = (amp: number) => (rand() - 0.5) * 2 * amp
   const now = new Date()
   const demo: Session[] = []
 
-  for (let i = 0; i < DEMO_DAYS; i++) {
-    const t = i / (DEMO_DAYS - 1) // 0 = oldest, 1 = today
+  for (let i = 0; i < def.days; i++) {
+    const t = def.days === 1 ? 1 : i / (def.days - 1)
     const day = new Date(now)
-    day.setDate(now.getDate() - (DEMO_DAYS - 1 - i))
+    day.setDate(now.getDate() - (def.days - 1 - i))
     day.setHours(8 + Math.floor(rand() * 3), Math.floor(rand() * 60), 0, 0)
     if (day > now) day.setTime(now.getTime() - 60_000) // never in the future
 
-    const before: Symptoms = {
-      tingling: clamp(Math.round(7 - 4.4 * t + noise(0.6)), 0, 10),
-      numbness: clamp(Math.round(6 - 3 * t + noise(0.9)), 0, 10),
-      pain: clamp(Math.round(5 - 2.5 * t + noise(0.9)), 0, 10),
-      wokeAtNight: t < 0.45 ? rand() < 0.7 : rand() < 0.1,
-    }
-    const after: Symptoms = {
+    const before: Symptoms | undefined = def.symptoms
+      ? {
+          tingling: clamp(Math.round(def.tingling(t) + noise(def.noise)), 0, 10),
+          numbness: clamp(Math.round(def.numbness(t) + noise(def.noise)), 0, 10),
+          pain: clamp(Math.round(def.pain(t) + noise(def.noise)), 0, 10),
+          wokeAtNight: rand() < def.wake(t),
+        }
+      : undefined
+    const after: Symptoms | undefined = before && {
       tingling: clamp(before.tingling - (rand() < 0.7 ? 1 : 0), 0, 10),
       numbness: clamp(before.numbness - (rand() < 0.5 ? 1 : 0), 0, 10),
       pain: clamp(before.pain - (rand() < 0.5 ? 1 : 0), 0, 10),
@@ -120,12 +269,12 @@ export function loadDemoData(): void {
     }
 
     const positions: PositionResult[] = POSITIONS.map(({ position, base, rom }) => {
-      const reps = clamp(Math.round(4 + 3 * t + noise(1)), 3, 8)
+      const reps = clamp(Math.round(def.reps(t) + noise(1)), 2, 8)
       return {
         position,
         repetitions: reps,
         durationSeconds: reps * 5,
-        formScore: clamp(Math.round(58 + 30 * t + base + noise(6)), 35, 98),
+        formScore: clamp(Math.round(def.form(t) + base + noise(6)), 25, 98),
         rangeOfMotion: {
           mcp: clamp(Math.round(rom[0] * (0.8 + 0.2 * t) + noise(3)), 0, 100),
           pip: clamp(Math.round(rom[1] * (0.8 + 0.2 * t) + noise(3)), 0, 110),
@@ -134,32 +283,26 @@ export function loadDemoData(): void {
       }
     })
 
-    const repetitions = positions.reduce((n, p) => n + p.repetitions, 0)
-    const formScore = Math.round(positions.reduce((n, p) => n + p.formScore, 0) / positions.length)
-    const hasGrip = i % 2 === 0
-
-    demo.push({
+    const session: Session = {
       id: `demo-${day.toISOString().slice(0, 10)}`,
       completedAt: day.toISOString(),
       durationSeconds: positions.reduce((n, p) => n + p.durationSeconds, 0) + 30,
-      repetitions,
-      formScore,
+      repetitions: positions.reduce((n, p) => n + p.repetitions, 0),
+      formScore: Math.round(positions.reduce((n, p) => n + p.formScore, 0) / positions.length),
       positions,
-      symptomsBefore: before,
-      symptomsAfter: after,
-      ...(hasGrip
-        ? {
-            grip: {
-              maximumKg: Math.round((15 + 6 * t + noise(0.8)) * 10) / 10,
-              averageKg: Math.round((12 + 5 * t + noise(0.8)) * 10) / 10,
-            },
-          }
-        : {}),
-      source: 'demo' as const,
-    })
+      source: 'demo',
+    }
+    if (before) session.symptomsBefore = before
+    if (after) session.symptomsAfter = after
+    const gripMax = def.grip?.(t, i)
+    if (gripMax !== undefined) {
+      const m = Math.round((gripMax + noise(0.4)) * 10) / 10
+      session.grip = { maximumKg: m, averageKg: Math.round(m * 0.82 * 10) / 10 }
+    }
+    demo.push(session)
   }
 
-  // Replace earlier demo data but keep any real sessions.
+  // Replace earlier demo data but keep any real sessions and check-ins.
   const real = readAll().filter((s) => s.source !== 'demo')
   write(SESSIONS_KEY, sortByDate([...real, ...demo]))
 }

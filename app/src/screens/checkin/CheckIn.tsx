@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { saveCheckIn } from '../../data/storage'
 import type { Symptoms } from '../../shared/types'
 
 export interface CheckInProps {
@@ -135,7 +136,11 @@ export function CheckIn({ title, onSubmit }: CheckInProps) {
         <button
           type="button"
           className="h-20 flex-1 rounded-2xl bg-teal-800 px-6 text-2xl font-bold text-white hover:bg-teal-900 focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-teal-700"
-          onClick={() => onSubmit({ ...values, wokeAtNight: wokeAtNight ?? false })}
+          onClick={() => {
+            const symptoms: Symptoms = { ...values, wokeAtNight: wokeAtNight ?? false }
+            saveCheckIn(symptoms) // shows on the dashboard right away
+            onSubmit(symptoms)
+          }}
         >
           Continue
         </button>
