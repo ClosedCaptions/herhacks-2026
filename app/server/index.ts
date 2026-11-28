@@ -4,7 +4,7 @@ import express from 'express'
 
 const app = express()
 const port = Number(process.env.PORT ?? 8787)
-const MODEL = process.env.GEMINI_MODEL ?? 'gemini-2.5-flash'
+const MODEL = process.env.GEMINI_MODEL ?? 'gemini-3.8-flash'
 const apiKey = process.env.GEMINI_API_KEY?.trim()
 const ai = apiKey ? new GoogleGenAI({ apiKey }) : null
 
