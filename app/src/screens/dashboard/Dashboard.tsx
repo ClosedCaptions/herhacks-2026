@@ -1,21 +1,336 @@
+import { useMemo, useState, type ReactNode } from 'react'
+import {
+  CartesianGrid,
+  Legend,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts'
+import { getSafetyFlag, getWeeklySummary, positionLabel } from '../../coach/coach'
+import { clearAll, getSessions, loadDemoData } from '../../data/storage'
+import type { Session, Symptoms, TendonPosition } from '../../shared/types'
+
 export interface DashboardProps {
   onStartSession?: () => void
 }
 
-export function Dashboard({ onStartSession }: DashboardProps) {
+const TEAL = '#0f766e'
+const CORAL = '#e0533d'
+const INDIGO = '#4f46e5'
+const AMBER = '#b7791f'
+const SLATE = '#475569'
+const GRID = '#cbd5d1'
+
+const POSITION_ORDER: TendonPosition[] = ['STRAIGHT', 'HOOK', 'FULL_FIST', 'TABLETOP', 'STRAIGHT_FIST']
+const POSITION_COLORS: Record<TendonPosition, string> = {
+  STRAIGHT: TEAL,
+  HOOK: CORAL,
+  FULL_FIST: INDIGO,
+  TABLETOP: AMBER,
+  STRAIGHT_FIST: SLATE,
+}
+
+const axisTick = { fontSize: 16, fill: '#334155' }
+const tooltipStyle = { fontSize: 16, borderRadius: 12, border: '1px solid #99b5b0' }
+const legendStyle = { fontSize: 16, paddingTop: 8 }
+
+const reading = (s: Session): Symptoms | undefined => s.symptomsBefore ?? s.symptomsAfter
+
+function dateLabel(iso: string): string {
+  return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+}
+
+const dayKey = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`
+
+/** Consecutive days with a session, ending today (or yesterday if today has none yet). */
+function computeStreak(sessions: Session[]): number {
+  const days = new Set(sessions.map((s) => dayKey(new Date(s.completedAt))))
+  const cursor = new Date()
+  if (!days.has(dayKey(cursor))) cursor.setDate(cursor.getDate() - 1)
+  let streak = 0
+  while (days.has(dayKey(cursor))) {
+    streak++
+    cursor.setDate(cursor.getDate() - 1)
+  }
+  return streak
+}
+
+function Card({ title, children, note }: { title: string; children: ReactNode; note?: string }) {
   return (
-    <section className="rounded-3xl bg-white p-8 shadow-sm ring-1 ring-teal-900/5">
-      <p className="text-sm font-semibold uppercase tracking-[0.18em] text-teal-700">Dashboard</p>
-      <h2 className="mt-2 text-3xl font-semibold text-teal-950">Your movement practice</h2>
-      <p className="mt-3 max-w-2xl text-slate-600">
-        Progress charts and session history will be added after the shared session model is wired.
-      </p>
-      <button
-        className="mt-6 rounded-xl bg-coral-500 bg-orange-500 px-5 py-3 font-semibold text-white"
-        onClick={onStartSession}
-      >
-        Start a session
-      </button>
+    <section className="rounded-3xl bg-white p-6 shadow-sm ring-1 ring-teal-900/5 sm:p-8">
+      <h3 className="text-2xl font-semibold text-teal-950">{title}</h3>
+      {note && <p className="mt-1 text-base text-slate-700">{note}</p>}
+      <div className="mt-4">{children}</div>
     </section>
+  )
+}
+
+function DataTable({ head, rows }: { head: string[]; rows: (string | number)[][] }) {
+  return (
+    <details className="mt-3 text-base text-slate-800">
+      <summary className="cursor-pointer py-2 font-semibold text-teal-900">View as table</summary>
+      <div className="max-h-72 overflow-auto">
+        <table className="w-full text-left">
+          <thead>
+            <tr>
+              {head.map((h) => (
+                <th key={h} className="border-b border-slate-300 px-2 py-1">
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, i) => (
+              <tr key={i}>
+                {row.map((c, j) => (
+                  <td key={j} className="border-b border-slate-100 px-2 py-1">
+                    {c}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  )
+}
+
+export function Dashboard({ onStartSession }: DashboardProps) {
+  const [sessions, setSessions] = useState<Session[]>(() => getSessions())
+  const [confirmClear, setConfirmClear] = useState(false)
+
+  const refresh = () => setSessions(getSessions())
+
+  const symptomData = useMemo(
+    () =>
+      sessions.flatMap((s) => {
+        const r = reading(s)
+        return r ? [{ date: dateLabel(s.completedAt), Tingling: r.tingling, Numbness: r.numbness, Pain: r.pain }] : []
+      }),
+    [sessions],
+  )
+
+  const formData = useMemo(
+    () =>
+      sessions.map((s) => {
+        const row: Record<string, string | number | undefined> = { date: dateLabel(s.completedAt) }
+        for (const p of s.positions) row[positionLabel(p.position)] = Math.round(p.formScore)
+        return row
+      }),
+    [sessions],
+  )
+
+  const gripData = useMemo(
+    () =>
+      sessions
+        .filter((s) => s.grip)
+        .map((s) => ({ date: dateLabel(s.completedAt), Max: s.grip!.maximumKg, Average: s.grip!.averageKg })),
+    [sessions],
+  )
+
+  const weekly = useMemo(() => getWeeklySummary(sessions), [sessions])
+  const safety = useMemo(() => getSafetyFlag(sessions), [sessions])
+  const streak = useMemo(() => computeStreak(sessions), [sessions])
+  const latest = sessions[sessions.length - 1]
+
+  const primaryBtn =
+    'rounded-2xl px-6 py-4 text-xl font-bold text-white focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-teal-700'
+  const secondaryBtn =
+    'rounded-2xl bg-white px-6 py-4 text-lg font-semibold text-teal-900 ring-2 ring-teal-700/40 hover:bg-teal-50 focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-teal-700'
+
+  if (!sessions.length) {
+    return (
+      <section className="rounded-3xl bg-white p-8 text-center shadow-sm ring-1 ring-teal-900/5 sm:p-12">
+        <p className="text-base font-semibold uppercase tracking-[0.18em] text-teal-800">Dashboard</p>
+        <h2 className="mt-2 text-3xl font-semibold text-teal-950">No sessions yet</h2>
+        <p className="mx-auto mt-3 max-w-xl text-xl text-slate-700">
+          Complete your first tendon-gliding session and your progress will appear here. Or load sample data to
+          see how the dashboard works.
+        </p>
+        <div className="mt-8 flex flex-col justify-center gap-4 sm:flex-row">
+          <button className={`${primaryBtn} bg-orange-700 hover:bg-orange-800`} onClick={onStartSession}>
+            Start a session
+          </button>
+          <button
+            className={secondaryBtn}
+            onClick={() => {
+              loadDemoData()
+              refresh()
+            }}
+          >
+            Load demo data
+          </button>
+        </div>
+      </section>
+    )
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <p className="text-base font-semibold uppercase tracking-[0.18em] text-teal-800">Dashboard</p>
+          <h2 className="text-3xl font-semibold text-teal-950">Your movement practice</h2>
+        </div>
+        <div className="flex flex-wrap gap-3">
+          <button className={`${primaryBtn} bg-orange-700 hover:bg-orange-800`} onClick={onStartSession}>
+            Start a session
+          </button>
+          <button
+            className={secondaryBtn}
+            onClick={() => {
+              loadDemoData()
+              refresh()
+            }}
+          >
+            Load demo data
+          </button>
+          {confirmClear ? (
+            <button
+              className={`${secondaryBtn} !text-orange-900 !ring-orange-700`}
+              onClick={() => {
+                clearAll()
+                setConfirmClear(false)
+                refresh()
+              }}
+              onBlur={() => setConfirmClear(false)}
+            >
+              Tap again to erase all data
+            </button>
+          ) : (
+            <button className={secondaryBtn} onClick={() => setConfirmClear(true)}>
+              Clear data
+            </button>
+          )}
+        </div>
+      </div>
+
+      {safety && (
+        <div role="note" className="rounded-3xl border-2 border-orange-400 bg-orange-50 p-6">
+          <h3 className="text-xl font-semibold text-orange-900">Worth a conversation with a professional</h3>
+          <p className="mt-1 text-lg text-orange-950">{safety}</p>
+        </div>
+      )}
+
+      <div className="grid gap-4 sm:grid-cols-3">
+        <div className="rounded-3xl bg-teal-800 p-6 text-white">
+          <p className="text-lg">Current streak</p>
+          <p className="text-5xl font-bold">
+            {streak} <span className="text-2xl font-semibold">{streak === 1 ? 'day' : 'days'}</span>
+          </p>
+        </div>
+        <div className="rounded-3xl bg-white p-6 ring-1 ring-teal-900/10">
+          <p className="text-lg text-slate-700">Total sessions</p>
+          <p className="text-5xl font-bold text-teal-950">{sessions.length}</p>
+        </div>
+        <div className="rounded-3xl bg-white p-6 ring-1 ring-teal-900/10">
+          <p className="text-lg text-slate-700">Latest form score</p>
+          <p className="text-5xl font-bold text-teal-950">
+            {Math.round(latest.formScore)}
+            <span className="text-2xl font-semibold text-slate-600"> /100</span>
+          </p>
+        </div>
+      </div>
+
+      <Card title="This week" note={weekly.source === 'gemini' ? '✨ AI coach' : undefined}>
+        <p className="text-xl font-semibold text-teal-900">{weekly.headline}</p>
+        <ul className="mt-3 list-disc space-y-1 pl-6 text-lg text-slate-800">
+          {weekly.trends.map((t) => (
+            <li key={t}>{t}</li>
+          ))}
+        </ul>
+        <p className="mt-4 rounded-2xl bg-orange-50 p-4 text-lg text-orange-950">
+          <strong>Focus next week: </strong>
+          {weekly.focus_next_week}
+        </p>
+      </Card>
+
+      <Card title="Symptoms over time" note="Lower is better (0 = none, 10 = worst), from your check-ins.">
+        {symptomData.length ? (
+          <>
+            <div className="h-80 w-full" role="img" aria-label="Line chart of tingling, numbness and pain over time">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={symptomData} margin={{ top: 8, right: 16, bottom: 0, left: 0 }}>
+                  <CartesianGrid stroke={GRID} strokeDasharray="3 3" vertical={false} />
+                  <XAxis dataKey="date" tick={axisTick} minTickGap={24} />
+                  <YAxis domain={[0, 10]} tick={axisTick} width={40} />
+                  <Tooltip contentStyle={tooltipStyle} />
+                  <Legend wrapperStyle={legendStyle} />
+                  <Line type="monotone" dataKey="Tingling" stroke={TEAL} strokeWidth={3} dot={{ r: 4 }} />
+                  <Line type="monotone" dataKey="Numbness" stroke={CORAL} strokeWidth={3} strokeDasharray="8 4" dot={{ r: 4 }} />
+                  <Line type="monotone" dataKey="Pain" stroke={INDIGO} strokeWidth={3} strokeDasharray="2 4" dot={{ r: 4 }} />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+            <DataTable
+              head={['Date', 'Tingling', 'Numbness', 'Pain']}
+              rows={symptomData.map((d) => [d.date, d.Tingling, d.Numbness, d.Pain])}
+            />
+          </>
+        ) : (
+          <p className="text-lg text-slate-700">No symptom check-ins recorded yet.</p>
+        )}
+      </Card>
+
+      <Card title="Form score by position" note="Higher is better (0–100).">
+        <div className="h-96 w-full" role="img" aria-label="Line chart of form score for each hand position over time">
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={formData} margin={{ top: 8, right: 16, bottom: 0, left: 0 }}>
+              <CartesianGrid stroke={GRID} strokeDasharray="3 3" vertical={false} />
+              <XAxis dataKey="date" tick={axisTick} minTickGap={24} />
+              <YAxis domain={[0, 100]} tick={axisTick} width={48} />
+              <Tooltip contentStyle={tooltipStyle} />
+              <Legend wrapperStyle={legendStyle} />
+              {POSITION_ORDER.map((p) => (
+                <Line
+                  key={p}
+                  type="monotone"
+                  dataKey={positionLabel(p)}
+                  stroke={POSITION_COLORS[p]}
+                  strokeWidth={3}
+                  dot={{ r: 3 }}
+                  connectNulls
+                />
+              ))}
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+        <DataTable
+          head={['Date', ...POSITION_ORDER.map(positionLabel)]}
+          rows={formData.map((d) => [d.date as string, ...POSITION_ORDER.map((p) => d[positionLabel(p)] ?? '–')])}
+        />
+      </Card>
+
+      {gripData.length > 0 && (
+        <Card title="Grip strength" note="Measured with your grip sensor, in kg.">
+          <div className="h-80 w-full" role="img" aria-label="Line chart of grip strength over time">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={gripData} margin={{ top: 8, right: 16, bottom: 0, left: 0 }}>
+                <CartesianGrid stroke={GRID} strokeDasharray="3 3" vertical={false} />
+                <XAxis dataKey="date" tick={axisTick} minTickGap={24} />
+                <YAxis tick={axisTick} width={48} domain={['auto', 'auto']} />
+                <Tooltip contentStyle={tooltipStyle} />
+                <Legend wrapperStyle={legendStyle} />
+                <Line type="monotone" dataKey="Max" stroke={TEAL} strokeWidth={3} dot={{ r: 4 }} />
+                <Line type="monotone" dataKey="Average" stroke={CORAL} strokeWidth={3} strokeDasharray="8 4" dot={{ r: 4 }} connectNulls />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+          <DataTable
+            head={['Date', 'Max (kg)', 'Average (kg)']}
+            rows={gripData.map((d) => [d.date, d.Max, d.Average ?? '–'])}
+          />
+        </Card>
+      )}
+
+      <p className="px-2 text-base text-slate-600">
+        General exercise guidance only. Not medical advice. Talk to a doctor or hand therapist about your symptoms.
+      </p>
+    </div>
   )
 }
