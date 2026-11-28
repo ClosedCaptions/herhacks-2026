@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { DemoHand } from '../../coach/DemoHand'
+import { flexionAngles } from '../../coach/fingerAngles'
 import { isDemoMode } from '../../coach/coach'
 import {
   FINGER_KEYS,
@@ -180,12 +181,12 @@ function Practice({ exercise }: { exercise: CustomExercise }) {
     }
     const lm = hand.worldLandmarks.length === 21 ? hand.worldLandmarks : hand.landmarks
     const a = calculateFingerAngles(lm)
-    if (!a.valid) return setMeasured(null)
+    const bends = flexionAngles(lm)
+    if (!a.valid || !bends) return setMeasured(null)
     const next = {} as Fingers
     for (const f of FINGER_KEYS) {
-      const cur = a.fingers[f]
       const prev = smooth.current?.fingers[f]
-      const v = { mcp: cur.mcp ?? 0, pip: cur.pip ?? 0, dip: cur.dip ?? 0 }
+      const v = bends[f]
       next[f] = prev ? { mcp: prev.mcp * 0.5 + v.mcp * 0.5, pip: prev.pip * 0.5 + v.pip * 0.5, dip: prev.dip * 0.5 + v.dip * 0.5 } : v
     }
     const rawThumb = measureThumb(lm)
