@@ -18,7 +18,14 @@ export function HandTrackingPreview({ className = '', autoStart = false, ...opti
   return (
     <section className={`space-y-3 ${className}`}>
       <div className="relative aspect-video overflow-hidden rounded-3xl bg-slate-950 shadow-sm">
-        <video ref={videoRef} className="h-full w-full scale-x-[-1] object-cover" aria-label="Webcam hand preview" />
+        <video
+          ref={videoRef}
+          className="h-full w-full scale-x-[-1] object-cover"
+          muted
+          autoPlay
+          playsInline
+          aria-label="Webcam hand preview"
+        />
         {tracking.frame?.hands.map((hand) => (
           <svg
             key={`${hand.handedness}-${hand.landmarks[0]?.x ?? 0}`}
