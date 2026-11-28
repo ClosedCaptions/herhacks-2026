@@ -87,7 +87,7 @@ function compact(s: any) {
       : [],
     symptoms_before: s?.symptomsBefore ?? null,
     symptoms_after: s?.symptomsAfter ?? null,
-    grip_kg: s?.grip ?? null,
+    pinch_index: s?.grip ?? null,
   }
 }
 

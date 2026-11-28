@@ -11,6 +11,7 @@ import {
 } from 'recharts'
 import { getSafetyFlag, getWeeklySummary, getWeeklySummaryAI, positionLabel, type WeeklySummary } from '../../coach/coach'
 import { customExerciseId } from '../../data/customSession'
+import { isPinchSession } from '../../data/pinchSession'
 import { DEMO_SCENARIOS, clearAll, getCheckIns, getCustomExercises, getSessions, loadDemoData, type DemoScenario } from '../../data/storage'
 import type { Session, Symptoms, TendonPosition } from '../../shared/types'
 import { CustomExercises } from './CustomExercises'
@@ -18,6 +19,8 @@ import { EvaluateExercise } from './EvaluateExercise'
 
 export interface DashboardProps {
   onStartSession?: () => void
+  /** Given only while a sensor is connected or simulated. */
+  onStartPinch?: () => void
   /** Opens the Find care tab. */
   onFindCare?: () => void
 }
@@ -108,7 +111,7 @@ function DataTable({ head, rows }: { head: string[]; rows: (string | number)[][]
   )
 }
 
-export function Dashboard({ onStartSession, onFindCare }: DashboardProps) {
+export function Dashboard({ onStartSession, onStartPinch, onFindCare }: DashboardProps) {
   const [sessions, setSessions] = useState<Session[]>(() => getSessions())
   const [checkIns, setCheckIns] = useState(() => getCheckIns())
   const [scenario, setScenario] = useState<DemoScenario>('improving')
@@ -141,6 +144,7 @@ export function Dashboard({ onStartSession, onFindCare }: DashboardProps) {
     const lines: string[] = []
     const data = sessions.map((s) => {
       const row: Record<string, string | number | undefined> = { date: dateLabel(s.completedAt) }
+      if (isPinchSession(s.id)) return null
       for (const p of s.positions) row[positionLabel(p.position)] = Math.round(p.formScore)
       const customId = customExerciseId(s.id)
       if (customId) {
@@ -150,14 +154,14 @@ export function Dashboard({ onStartSession, onFindCare }: DashboardProps) {
       }
       return row
     })
-    return { formData: data, customLines: lines }
+    return { formData: data.filter((r): r is NonNullable<typeof r> => r !== null), customLines: lines }
   }, [sessions])
 
   const gripData = useMemo(
     () =>
       sessions
         .filter((s) => s.grip)
-        .map((s) => ({ date: dateLabel(s.completedAt), Max: s.grip!.maximumKg, Average: s.grip!.averageKg })),
+        .map((s) => ({ date: dateLabel(s.completedAt), Strongest: s.grip!.maximumIndex, Average: s.grip!.averageIndex })),
     [sessions],
   )
 
@@ -221,6 +225,11 @@ export function Dashboard({ onStartSession, onFindCare }: DashboardProps) {
           <button className={`${primaryBtn} bg-orange-700 hover:bg-orange-800`} onClick={onStartSession}>
             Start a session
           </button>
+          {onStartPinch && (
+            <button className={secondaryBtn} onClick={onStartPinch}>
+              Pinch strength
+            </button>
+          )}
           {demoLoader}
         </div>
       </section>
@@ -241,6 +250,11 @@ export function Dashboard({ onStartSession, onFindCare }: DashboardProps) {
           <button className={`${primaryBtn} bg-orange-700 hover:bg-orange-800`} onClick={onStartSession}>
             Start a session
           </button>
+          {onStartPinch && (
+            <button className={secondaryBtn} onClick={onStartPinch}>
+              Pinch strength
+            </button>
+          )}
           {demoLoader}
           {confirmClear ? (
             <button
@@ -391,23 +405,23 @@ export function Dashboard({ onStartSession, onFindCare }: DashboardProps) {
       </Card>
 
       {gripData.length > 0 && (
-        <Card title="Grip strength" note="Measured with your grip sensor, in kg.">
-          <div className="h-80 w-full" role="img" aria-label="Line chart of grip strength over time">
+        <Card title="Pinch strength" note="Pinch index from your sensor (0–100). Compare sessions using the same setup.">
+          <div className="h-80 w-full" role="img" aria-label="Line chart of pinch strength over time">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={gripData} margin={{ top: 8, right: 16, bottom: 0, left: 0 }}>
                 <CartesianGrid stroke={GRID} strokeDasharray="3 3" vertical={false} />
                 <XAxis dataKey="date" tick={axisTick} minTickGap={24} />
-                <YAxis tick={axisTick} width={48} domain={['auto', 'auto']} />
+                <YAxis tick={axisTick} width={48} domain={[0, 100]} />
                 <Tooltip contentStyle={tooltipStyle} />
                 <Legend wrapperStyle={legendStyle} />
-                <Line type="monotone" dataKey="Max" stroke={TEAL} strokeWidth={3} dot={{ r: 4 }} />
+                <Line type="monotone" dataKey="Strongest" stroke={TEAL} strokeWidth={3} dot={{ r: 4 }} />
                 <Line type="monotone" dataKey="Average" stroke={CORAL} strokeWidth={3} strokeDasharray="8 4" dot={{ r: 4 }} connectNulls />
               </LineChart>
             </ResponsiveContainer>
           </div>
           <DataTable
-            head={['Date', 'Max (kg)', 'Average (kg)']}
-            rows={gripData.map((d) => [d.date, d.Max, d.Average ?? '–'])}
+            head={['Date', 'Strongest', 'Average']}
+            rows={gripData.map((d) => [d.date, d.Strongest, d.Average ?? '–'])}
           />
         </Card>
       )}

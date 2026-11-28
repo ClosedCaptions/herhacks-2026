@@ -5,13 +5,15 @@ export interface ChooseExerciseProps {
   exercises: CustomExercise[]
   onStandard: () => void
   onCustom: (exercise: CustomExercise) => void
+  /** Shown only while a sensor is connected or simulated. */
+  onPinch?: () => void
 }
 
 const card =
   'flex w-full items-center gap-4 rounded-2xl bg-teal-50 p-4 text-left ring-2 ring-teal-700/30 hover:bg-teal-100 focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-teal-700'
 
 /** Shown before a new session when the user has saved exercises of their own. */
-export function ChooseExercise({ exercises, onStandard, onCustom }: ChooseExerciseProps) {
+export function ChooseExercise({ exercises, onStandard, onCustom, onPinch }: ChooseExerciseProps) {
   return (
     <section className="rounded-3xl bg-white p-6 shadow-sm ring-1 ring-teal-900/5 sm:p-10">
       <p className="text-base font-semibold uppercase tracking-[0.18em] text-teal-800">New session</p>
@@ -29,6 +31,19 @@ export function ChooseExercise({ exercises, onStandard, onCustom }: ChooseExerci
             </span>
           </button>
         </li>
+        {onPinch && (
+          <li>
+            <button type="button" className={card} onClick={onPinch}>
+              <span className="flex h-20 w-20 shrink-0 items-center justify-center rounded-xl bg-orange-100 text-3xl" aria-hidden="true">
+                🤏
+              </span>
+              <span>
+                <span className="block text-2xl font-semibold text-teal-950">Pinch strength</span>
+                <span className="block text-lg text-slate-700">Pinch the sensor between your thumb and index finger, and hold in the green zone. Needs a sensor.</span>
+              </span>
+            </button>
+          </li>
+        )}
         {exercises.map((ex) => (
           <li key={ex.id}>
             <button type="button" className={card} onClick={() => onCustom(ex)}>
