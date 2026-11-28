@@ -6,12 +6,16 @@ import {
   FINGER_NAMES,
   JOINT_NAMES,
   STATUS_TEXT,
+  THUMB_PRESETS,
   aimText,
   checkFingers,
+  checkThumb,
   directionText,
   fingerState,
   ruleFromAngle,
+  thumbState,
   type JointName,
+  type ThumbPose,
 } from '../../coach/thresholds'
 import {
   deleteCustomExercise,
@@ -21,7 +25,8 @@ import {
   type FingerKey,
   type JointAngles,
 } from '../../data/storage'
-import { HandTrackingPreview, calculateFingerAngles } from '../../tracking'
+import { HAND_LANDMARK, HandTrackingPreview, angleDegrees, calculateFingerAngles, distance3D } from '../../tracking'
+import type { HandPoint } from '../../tracking'
 import type { HandTrackingFrame } from '../../tracking'
 
 const JOINTS: JointName[] = ['mcp', 'pip', 'dip']
@@ -38,16 +43,18 @@ type Fingers = Record<FingerKey, JointAngles>
 
 interface PoseRead {
   fingers: Fingers
+  thumb: ThumbPose
   confidence: number
   description: string
   tip: string
-  jointTips: { mcp: string; pip: string; dip: string }
+  jointTips: { mcp: string; pip: string; dip: string; thumb: string }
 }
 
 const same = (a: JointAngles): Fingers => ({ index: { ...a }, middle: { ...a }, ring: { ...a }, little: { ...a } })
 
 const DEMO_POSE: PoseRead = {
   fingers: { ...same({ mcp: 85, pip: 95, dip: 65 }), index: { mcp: 0, pip: 0, dip: 0 }, middle: { mcp: 0, pip: 0, dip: 0 } },
+  thumb: { reach: 0.3, ip: 30 },
   confidence: 0.9,
   description: 'The index and middle fingers point straight up while the ring and little fingers are curled into the palm.',
   tip: 'Hold your index and middle fingers straight and curl the other two into your palm.',
@@ -55,6 +62,7 @@ const DEMO_POSE: PoseRead = {
     mcp: 'Keep the base of your fingers where the picture shows.',
     pip: 'Curl or straighten the middle of your fingers to match.',
     dip: 'Match the tip of each finger to the picture.',
+    thumb: 'Tuck your thumb across your palm.',
   },
 }
 
@@ -107,10 +115,14 @@ async function readPose(blob: Blob, name: string): Promise<PoseRead | { error: s
     const s = (v: unknown) => (typeof v === 'string' ? v : '')
     return {
       fingers: f as Fingers,
+      thumb: {
+        reach: typeof d.thumb?.reach === 'number' ? d.thumb.reach : 0.65,
+        ip: typeof d.thumb?.ip === 'number' ? d.thumb.ip : 0,
+      },
       confidence: d.confidence,
       description: s(d.description),
       tip: s(d.tip),
-      jointTips: { mcp: s(d.tip_big_knuckles), pip: s(d.tip_middle_joints), dip: s(d.tip_fingertip_joints) },
+      jointTips: { mcp: s(d.tip_big_knuckles), pip: s(d.tip_middle_joints), dip: s(d.tip_fingertip_joints), thumb: s(d.tip_thumb) },
     }
   } catch {
     return { error: 'That took too long or the connection failed. Please try again.' }
@@ -141,10 +153,20 @@ function Stepper({ label, value, onChange }: { label: string; value: number; onC
   )
 }
 
+type Measured = { fingers: Fingers; thumb: ThumbPose }
+
+/** Thumb reach (tip to little-finger base over palm length, as in the thresholds sheet) and tip bend. */
+function measureThumb(lm: HandPoint[]): ThumbPose {
+  const palm = distance3D(lm[HAND_LANDMARK.WRIST], lm[HAND_LANDMARK.MIDDLE_MCP]) || 1
+  const reach = distance3D(lm[HAND_LANDMARK.THUMB_TIP], lm[HAND_LANDMARK.PINKY_MCP]) / palm
+  const ip = Math.max(0, 180 - angleDegrees(lm[HAND_LANDMARK.THUMB_MCP], lm[HAND_LANDMARK.THUMB_IP], lm[HAND_LANDMARK.THUMB_TIP]))
+  return { reach, ip }
+}
+
 /** Live check of the user's hand against a custom exercise, finger by finger. */
 function Practice({ exercise }: { exercise: CustomExercise }) {
-  const [measured, setMeasured] = useState<Fingers | null>(null)
-  const smooth = useRef<Fingers | null>(null)
+  const [measured, setMeasured] = useState<Measured | null>(null)
+  const smooth = useRef<Measured | null>(null)
   const lastUpdate = useRef(0)
 
   const onFrame = (frame: HandTrackingFrame) => {
@@ -156,20 +178,26 @@ function Practice({ exercise }: { exercise: CustomExercise }) {
       smooth.current = null
       return setMeasured(null)
     }
-    const a = calculateFingerAngles(hand.worldLandmarks.length === 21 ? hand.worldLandmarks : hand.landmarks)
+    const lm = hand.worldLandmarks.length === 21 ? hand.worldLandmarks : hand.landmarks
+    const a = calculateFingerAngles(lm)
     if (!a.valid) return setMeasured(null)
     const next = {} as Fingers
     for (const f of FINGER_KEYS) {
       const cur = a.fingers[f]
-      const prev = smooth.current?.[f]
+      const prev = smooth.current?.fingers[f]
       const v = { mcp: cur.mcp ?? 0, pip: cur.pip ?? 0, dip: cur.dip ?? 0 }
       next[f] = prev ? { mcp: prev.mcp * 0.5 + v.mcp * 0.5, pip: prev.pip * 0.5 + v.pip * 0.5, dip: prev.dip * 0.5 + v.dip * 0.5 } : v
     }
-    smooth.current = next
-    setMeasured(next)
+    const rawThumb = measureThumb(lm)
+    const pt = smooth.current?.thumb
+    const thumb = pt ? { reach: pt.reach * 0.5 + rawThumb.reach * 0.5, ip: pt.ip * 0.5 + rawThumb.ip * 0.5 } : rawThumb
+    smooth.current = { fingers: next, thumb }
+    setMeasured({ fingers: next, thumb })
   }
 
-  const check = measured ? checkFingers(exercise.rules, measured, CLOSE_BAND) : null
+  const check = measured ? checkFingers(exercise.rules, measured.fingers, CLOSE_BAND) : null
+  const thumbCheck = measured ? checkThumb(exercise.thumb, measured.thumb, CLOSE_BAND) : null
+  const overall = check && thumbCheck ? Math.round((check.matchScore * 4 + thumbCheck.matchScore) / 5) : 0
 
   return (
     <div className="mt-4 grid items-start gap-4 lg:grid-cols-2">
@@ -179,7 +207,7 @@ function Practice({ exercise }: { exercise: CustomExercise }) {
           <p className="text-lg text-slate-700">Hold one hand in view of the camera to get feedback.</p>
         ) : (
           <>
-            <p className="text-xl font-semibold text-teal-950">Match: {check.matchScore}%</p>
+            <p className="text-xl font-semibold text-teal-950">Match: {overall}%</p>
             <ul className="mt-3 space-y-2">
               {check.fingers.map((fc) => {
                 const off = fc.joints.filter((j) => j.status !== 'ok')
@@ -202,11 +230,39 @@ function Practice({ exercise }: { exercise: CustomExercise }) {
                   </li>
                 )
               })}
+              {thumbCheck && measured && (
+                <ThumbRow target={exercise.thumb} check={thumbCheck} tip={exercise.jointTips.thumb} />
+              )}
             </ul>
           </>
         )}
       </div>
     </div>
+  )
+}
+
+function ThumbRow({ target, check, tip }: { target: ThumbPose; check: ReturnType<typeof checkThumb>; tip?: string }) {
+  const off = check.reach.status !== 'ok' || check.ip.status !== 'ok'
+  const worst = check.reach.status === 'off' || check.ip.status === 'off' ? 'off' : off ? 'close' : 'ok'
+  const st = STATUS_TEXT[worst]
+  const now: ThumbPose = { reach: check.reach.value, ip: check.ip.value }
+  return (
+    <li className={`rounded-xl p-3 text-base ${st.cls}`}>
+      <span className="block font-semibold">
+        {st.icon} Thumb: {st.label}
+      </span>
+      {check.reach.status !== 'ok' && (
+        <span className="block">
+          Position: yours is {thumbState({ ...now, ip: 0 })} · aim: {thumbState({ ...target, ip: 0 })}
+        </span>
+      )}
+      {check.ip.status !== 'ok' && (
+        <span className="block">
+          Thumb tip: {Math.round(check.ip.value)}° bend{directionText(check.ip.value, check.ip.rule) && ` (${directionText(check.ip.value, check.ip.rule).toLowerCase()})`} · {aimText(check.ip.rule)}
+        </span>
+      )}
+      {off && tip && <strong className="block">{tip}</strong>}
+    </li>
   )
 }
 
@@ -219,6 +275,7 @@ export function CustomExercises() {
   const [message, setMessage] = useState('')
   const [pose, setPose] = useState<PoseRead | null>(null)
   const [fingers, setFingers] = useState<Fingers>(same({ mcp: 0, pip: 0, dip: 0 }))
+  const [thumb, setThumb] = useState<ThumbPose>({ reach: 0.65, ip: 0 })
   const [thumbnail, setThumbnail] = useState('')
   const [open, setOpen] = useState<{ id: string; mode: 'demo' | 'practice' } | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -260,6 +317,7 @@ export function CustomExercises() {
       }
       setPose(result)
       setFingers(result.fingers)
+      setThumb(result.thumb)
       setThumbnail(thumb)
     } catch {
       setMessage('That picture could not be opened. Try a different file.')
@@ -275,6 +333,7 @@ export function CustomExercises() {
       name: name.trim(),
       createdAt: new Date().toISOString(),
       fingers,
+      thumb,
       rules: rulesFor(fingers),
       description: pose.description,
       tip: pose.tip || pose.description,
@@ -395,11 +454,26 @@ export function CustomExercises() {
                     </details>
                   </div>
                 ))}
+                <div className="rounded-2xl bg-teal-50 p-3">
+                  <p className="text-lg font-semibold text-teal-950">
+                    Thumb: <span className="font-medium">{thumbState(thumb)}</span>
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Set thumb position">
+                    {THUMB_PRESETS.map((p) => (
+                      <button key={p.label} type="button" className={`${secondary} !px-3 !py-2 !text-base`} onClick={() => setThumb({ ...p.pose })}>
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="mt-2">
+                    <Stepper label="Thumb tip bend" value={Math.round(thumb.ip)} onChange={(v) => setThumb((t) => ({ ...t, ip: v }))} />
+                  </div>
+                </div>
                 <button type="button" className={primary} onClick={save}>
                   Save this exercise
                 </button>
               </div>
-              <DemoHand custom={{ name: name.trim() || 'Your pose', fingers, tip: pose.tip || pose.description }} />
+              <DemoHand custom={{ name: name.trim() || 'Your pose', fingers, thumb, tip: pose.tip || pose.description }} />
             </div>
           </div>
         )}
@@ -419,7 +493,7 @@ export function CustomExercises() {
                       <p className="text-xl font-semibold text-teal-950">{ex.name}</p>
                       <p className="text-base text-slate-700">{ex.description}</p>
                       <p className="mt-1 text-base text-teal-950">
-                        {FINGER_KEYS.map((f) => `${FINGER_NAMES[f].replace(' finger', '')}: ${fingerState(ex.fingers[f])}`).join(' · ')}
+                        {FINGER_KEYS.map((f) => `${FINGER_NAMES[f].replace(' finger', '')}: ${fingerState(ex.fingers[f])}`) + ` · Thumb: ${thumbState(ex.thumb)}`}
                       </p>
                     </div>
                     <div className="flex flex-wrap gap-2">
@@ -445,7 +519,7 @@ export function CustomExercises() {
                   </div>
                   {mode === 'demo' && (
                     <div className="mt-4">
-                      <DemoHand custom={{ name: ex.name, fingers: ex.fingers, tip: ex.tip }} />
+                      <DemoHand custom={{ name: ex.name, fingers: ex.fingers, thumb: ex.thumb, tip: ex.tip }} />
                     </div>
                   )}
                   {mode === 'practice' && <Practice exercise={ex} />}

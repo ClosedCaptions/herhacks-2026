@@ -272,20 +272,30 @@ const poseSchema = {
       },
       required: ['index', 'middle', 'ring', 'little'],
     },
+    thumb: {
+      type: Type.OBJECT,
+      properties: {
+        position: { type: Type.STRING, enum: ['out_to_side', 'beside_hand', 'across_palm'], description: 'Where the thumb is: pointing out to the side, resting beside the index finger, or folded across the palm / over the fingers' },
+        bend: { type: Type.INTEGER, description: 'Bend of the thumb tip joint, degrees 0-90, 0 = straight' },
+      },
+      required: ['position', 'bend'],
+    },
     confidence: { type: Type.NUMBER, description: '0 to 1: how clearly a hand pose is visible' },
     description: { type: Type.STRING, description: 'One plain sentence describing the hand pose, naming which fingers are straight or curled, no medical jargon' },
     tip: { type: Type.STRING, description: 'One plain instruction for copying the pose' },
     tip_big_knuckles: { type: Type.STRING, description: 'Short instruction shown when the big knuckles are off target, e.g. "Keep the base of your fingers straight"' },
     tip_middle_joints: { type: Type.STRING, description: 'Short instruction shown when the middle joints are off target, e.g. "Curl the middle of your fingers a little more"' },
     tip_fingertip_joints: { type: Type.STRING, description: 'Short instruction shown when the fingertip joints are off target, e.g. "Curl your fingertips down"' },
+    tip_thumb: { type: Type.STRING, description: 'Short instruction shown when the thumb is off target, e.g. "Tuck your thumb across your palm"' },
   },
-  required: ['fingers', 'confidence', 'description', 'tip', 'tip_big_knuckles', 'tip_middle_joints', 'tip_fingertip_joints'],
+  required: ['fingers', 'thumb', 'confidence', 'description', 'tip', 'tip_big_knuckles', 'tip_middle_joints', 'tip_fingertip_joints', 'tip_thumb'],
 }
 
 const POSE_PROMPT = (name: string) =>
   `The image shows a person's hand held in a hand-therapy exercise pose called "${name}". ` +
   'Look at EACH of the four fingers separately (index, middle, ring, little; ignore the thumb) and estimate how much each one bends at three joints, ' +
   'in degrees where 0 is fully straight and larger means more bent: the big knuckle (where the finger meets the hand), the middle joint, and the fingertip joint. ' +
+  'Also describe the thumb: where it is (out to the side, beside the hand, or folded across the palm) and how much its tip joint bends. ' +
   'Fingers can be different from each other. Do NOT average them. For example, a V or peace sign has the index and middle fingers straight (0/0/0) and the ring and little fingers curled into the palm (about 85/95/65). ' +
   'A flat open hand is 0/0/0 on every finger, a full fist is about 85/95/65 on every finger, a hook pose is about 10/85/55, and a tabletop pose is about 85/10/10. ' +
   'Judge the fingers from what you see, not from the pose name. Use everyday words and avoid terms like MCP, PIP or DIP in the text fields. ' +
@@ -318,6 +328,10 @@ app.post('/api/pose-from-image', express.raw({ type: () => true, limit: '6mb' })
       return { mcp: deg(j.mcp, 110), pip: deg(j.pip, 120), dip: deg(j.dip, 90) }
     }
     const f = (out.fingers ?? {}) as Record<string, unknown>
+    // Thumb reach is the thumb-tip to little-finger-base distance divided by palm length (as in the thresholds sheet).
+    const t = (out.thumb ?? {}) as Record<string, unknown>
+    const reach = t.position === 'out_to_side' ? 1.0 : t.position === 'across_palm' ? 0.3 : 0.65
+    const thumbOut = { reach, ip: deg(t.bend, 90) }
     res.json({
       fingers: { index: joints(f.index), middle: joints(f.middle), ring: joints(f.ring), little: joints(f.little) },
       confidence: Math.min(1, Math.max(0, Number(out.confidence) || 0)),
@@ -326,6 +340,8 @@ app.post('/api/pose-from-image', express.raw({ type: () => true, limit: '6mb' })
       tip_big_knuckles: str(out.tip_big_knuckles),
       tip_middle_joints: str(out.tip_middle_joints),
       tip_fingertip_joints: str(out.tip_fingertip_joints),
+      tip_thumb: str(out.tip_thumb),
+      thumb: thumbOut,
     })
   } catch (err) {
     console.error('pose failed:', err instanceof Error ? err.message : err)

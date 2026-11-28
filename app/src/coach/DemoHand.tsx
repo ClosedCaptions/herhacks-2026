@@ -71,12 +71,31 @@ function posedFingers(angleSets: Angles | Angles[]): Vec[][] {
   })
 }
 
-const THUMB: Vec[] = [
-  [-0.3, 0.2, 0.08],
-  [-0.52, 0.45, 0.14],
-  [-0.66, 0.68, 0.2],
-  [-0.74, 0.88, 0.24],
-]
+type ThumbPoseT = { reach: number; ip: number }
+
+// Three key thumb poses (CMC, MCP, IP, tip), blended by "reach".
+const THUMB_ACROSS: Vec[] = [[-0.3, 0.2, 0.08], [-0.06, 0.38, 0.26], [0.12, 0.55, 0.33], [0.25, 0.72, 0.35]]
+const THUMB_BESIDE: Vec[] = [[-0.3, 0.2, 0.08], [-0.52, 0.45, 0.14], [-0.66, 0.68, 0.2], [-0.74, 0.88, 0.24]]
+const THUMB_OUT: Vec[] = [[-0.3, 0.2, 0.08], [-0.62, 0.38, 0.1], [-0.9, 0.52, 0.12], [-1.12, 0.62, 0.13]]
+const DEFAULT_THUMB: ThumbPoseT = { reach: 0.65, ip: 0 }
+
+const lerpVec = (a: Vec, b: Vec, t: number): Vec => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+
+function posedThumb(pose: ThumbPoseT): Vec[] {
+  const r = Math.max(0.3, Math.min(1, pose.reach))
+  const [from, to, t] = r >= 0.65 ? [THUMB_BESIDE, THUMB_OUT, (r - 0.65) / 0.35] : [THUMB_ACROSS, THUMB_BESIDE, (r - 0.3) / 0.35]
+  const pts = from.map((p, i) => lerpVec(p, to[i], t))
+  // Bend the last segment toward the palm (+Z) by the tip-joint angle.
+  const a = (Math.max(0, Math.min(90, pose.ip)) * Math.PI) / 180
+  const seg: Vec = [pts[3][0] - pts[2][0], pts[3][1] - pts[2][1], pts[3][2] - pts[2][2]]
+  const len = Math.hypot(...seg) || 1
+  const tip: Vec = [
+    pts[2][0] + seg[0] * Math.cos(a),
+    pts[2][1] + seg[1] * Math.cos(a),
+    pts[2][2] + seg[2] * Math.cos(a) + len * Math.sin(a),
+  ]
+  return [pts[0], pts[1], pts[2], tip]
+}
 
 const SKIN = '#e9b99c'
 const JOINT = '#d9a083'
@@ -110,7 +129,7 @@ function Joint({ at, radius }: { at: Vec; radius: number }) {
   )
 }
 
-function HandModel({ fingers }: { fingers: Vec[][] }) {
+function HandModel({ fingers, thumb }: { fingers: Vec[][]; thumb: Vec[] }) {
   return (
     <group>
       {/* palm and wrist */}
@@ -123,10 +142,10 @@ function HandModel({ fingers }: { fingers: Vec[][] }) {
         <meshStandardMaterial color={SKIN} roughness={0.7} />
       </mesh>
       {/* thumb */}
-      {THUMB.slice(1).map((p, i) => (
-        <Bone key={`t${i}`} a={THUMB[i]} b={p} radius={0.08 - i * 0.012} />
+      {thumb.slice(1).map((p, i) => (
+        <Bone key={`t${i}`} a={thumb[i]} b={p} radius={0.08 - i * 0.012} />
       ))}
-      {THUMB.slice(1).map((p, i) => (
+      {thumb.slice(1).map((p, i) => (
         <Joint key={`tj${i}`} at={p} radius={0.085 - i * 0.012} />
       ))}
       {/* fingers */}
@@ -154,7 +173,7 @@ export interface DemoHandProps {
   /** One of the five built-in positions. */
   position?: TendonPosition
   /** Or a custom pose: bend angles in degrees plus a title and tip. */
-  custom?: { name: string; fingers: Record<'index' | 'middle' | 'ring' | 'little', Angles>; tip: string }
+  custom?: { name: string; fingers: Record<'index' | 'middle' | 'ring' | 'little', Angles>; thumb?: ThumbPoseT; tip: string }
   className?: string
 }
 
@@ -177,6 +196,8 @@ export function DemoHand({ position, custom, className = '' }: DemoHandProps) {
     return posedFingers({ mcp: exampleAngle(t.mcp), pip: exampleAngle(t.pip), dip: exampleAngle(t.dip) })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [thresholds, position, JSON.stringify(custom?.fingers)])
+
+  const thumb = useMemo(() => posedThumb(custom?.thumb ?? DEFAULT_THUMB), [custom?.thumb?.reach, custom?.thumb?.ip])
 
   const title = custom ? custom.name : NAMES[position ?? 'STRAIGHT']
   const tip = custom ? custom.tip : TIPS[position ?? 'STRAIGHT']
@@ -211,7 +232,7 @@ export function DemoHand({ position, custom, className = '' }: DemoHandProps) {
           <ambientLight intensity={0.9} />
           <directionalLight position={[3, 4, 5]} intensity={1.4} />
           <directionalLight position={[-3, 2, -4]} intensity={0.6} />
-          <HandModel fingers={fingers} />
+          <HandModel fingers={fingers} thumb={thumb} />
           <OrbitControls enablePan={false} enableDamping dampingFactor={0.08} minDistance={2.4} maxDistance={7} target={[0, 0.9, 0.3]} autoRotate={spin} autoRotateSpeed={3} />
         </Canvas>
       </div>

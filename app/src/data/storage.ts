@@ -121,11 +121,13 @@ export interface CustomExercise {
   createdAt: string
   /** Bend in degrees for each finger, as read from the photo and adjusted by the user (0 = straight). */
   fingers: Record<FingerKey, JointAngles>
+  /** Thumb position: reach (about 1.0 out to the side, 0.3 across the palm) and tip bend in degrees. */
+  thumb: { reach: number; ip: number }
   /** Target rules per finger, derived from the angles. */
   rules: Record<FingerKey, JointRulesStored>
   description: string
   tip: string
-  jointTips: { mcp: string; pip: string; dip: string }
+  jointTips: { mcp: string; pip: string; dip: string; thumb?: string }
   /** Small JPEG data URL (about 160 px) so the exercise is recognisable in the list. */
   thumbnail?: string
 }
@@ -134,7 +136,7 @@ const FINGER_LIST: FingerKey[] = ['index', 'middle', 'ring', 'little']
 
 /** Exercises saved before per-finger angles used one set of angles for all fingers. */
 function upgrade(raw: any): CustomExercise {
-  if (raw?.fingers) return raw as CustomExercise
+  if (raw?.fingers) return { thumb: { reach: 0.65, ip: 0 }, ...raw } as CustomExercise
   const fingers = {} as Record<FingerKey, JointAngles>
   const rules = {} as Record<FingerKey, JointRulesStored>
   for (const f of FINGER_LIST) {
@@ -142,7 +144,7 @@ function upgrade(raw: any): CustomExercise {
     rules[f] = { ...raw.rules }
   }
   const { angles: _angles, ...rest } = raw
-  return { ...rest, fingers, rules } as CustomExercise
+  return { ...rest, thumb: { reach: 0.65, ip: 0 }, fingers, rules } as CustomExercise
 }
 
 export function getCustomExercises(): CustomExercise[] {

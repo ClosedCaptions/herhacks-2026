@@ -250,3 +250,49 @@ export const STATUS_TEXT: Record<JointStatus, { icon: string; label: string; cls
   close: { icon: '~', label: 'Almost there', cls: 'bg-amber-100 text-amber-950' },
   off: { icon: '✕', label: 'Needs work', cls: 'bg-orange-100 text-orange-950' },
 }
+
+// ---------- Thumb ----------
+
+/** reach = thumb tip to little-finger base, divided by palm length (about 1.0 out to the side, 0.3 across the palm). */
+export interface ThumbPose {
+  reach: number
+  /** Bend of the thumb tip joint in degrees, 0 = straight. */
+  ip: number
+}
+
+export const THUMB_PRESETS: { label: string; pose: ThumbPose }[] = [
+  { label: 'Out to the side', pose: { reach: 1.0, ip: 0 } },
+  { label: 'Beside the hand', pose: { reach: 0.65, ip: 0 } },
+  { label: 'Across the palm', pose: { reach: 0.3, ip: 20 } },
+]
+
+export function thumbState(p: ThumbPose): string {
+  const where = p.reach >= 0.85 ? 'out to the side' : p.reach >= 0.5 ? 'beside the hand' : 'across the palm'
+  return p.ip >= 35 ? `${where}, tip bent` : where
+}
+
+const REACH_BAND = 0.15
+const REACH_TOLERANCE = 0.18
+
+export interface ThumbCheck {
+  reach: { value: number; min: number; max: number; status: JointStatus; score: number }
+  ip: JointCheck
+  /** 0-100 */
+  matchScore: number
+}
+
+function scoreMiss(distance: number, band: number): { status: JointStatus; score: number } {
+  if (distance <= 0) return { status: 'ok', score: 100 }
+  if (distance <= band) return { status: 'close', score: Math.round(100 - 50 * (distance / band)) }
+  return { status: 'off', score: Math.round(Math.max(0, 50 - 50 * ((distance - band) / band))) }
+}
+
+/** Scores the thumb against the target pose: position (reach) and tip bend. */
+export function checkThumb(target: ThumbPose, measured: ThumbPose, band = 15): ThumbCheck {
+  const min = Math.max(0, target.reach - REACH_TOLERANCE)
+  const max = target.reach + REACH_TOLERANCE
+  const miss = measured.reach < min ? min - measured.reach : measured.reach > max ? measured.reach - max : 0
+  const reach = { value: measured.reach, min, max, ...scoreMiss(miss, REACH_BAND) }
+  const ip = checkJoint('dip', measured.ip, ruleFromAngle(target.ip), band)
+  return { reach, ip, matchScore: Math.round((reach.score + ip.score) / 2) }
+}
