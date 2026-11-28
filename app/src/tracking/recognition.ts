@@ -70,14 +70,25 @@ function makeFeedback(analysis: AngleAnalysis, target: TendonPosition, confidenc
   if (confidence >= 0.84) return [`Hold the ${POSITION_LABELS[target].toLowerCase()}.`]
   const feedback: string[] = []
   const ranges = PROVISIONAL_RANGES[target]
-  for (const finger of FINGER_ORDER) {
-    for (const joint of ['mcp', 'pip', 'dip'] as FingerJoint[]) {
+  // Plain-language joint names for the user: MCP / PIP / DIP mean nothing to most people.
+  const jointNames: Record<FingerJoint, string> = { mcp: 'big knuckles', pip: 'middle joints', dip: 'fingertip joints' }
+  const fingerNames: Record<string, string> = { index: 'index', middle: 'middle', ring: 'ring', little: 'little' }
+  for (const joint of ['mcp', 'pip', 'dip'] as FingerJoint[]) {
+    const bend: string[] = []
+    const straighten: string[] = []
+    for (const finger of FINGER_ORDER) {
       const value = analysis.fingers[finger][joint]
       const range = ranges[finger][joint]
       if (value == null || inRange(value, range)) continue
-      const name = `${finger} ${joint.toUpperCase()}`
-      feedback.push(value < range.min ? `Gently bend your ${name}.` : `Straighten your ${name}.`)
+      ;(value < range.min ? bend : straighten).push(fingerNames[finger])
     }
+    // Name the fingers only when just one or two are off; otherwise it applies to the whole hand.
+    const where = (fingers: string[]) =>
+      fingers.length === FINGER_ORDER.length || fingers.length > 2
+        ? `your ${jointNames[joint]}`
+        : `your ${jointNames[joint]} on your ${fingers.join(' and ')} finger${fingers.length > 1 ? 's' : ''}`
+    if (bend.length) feedback.push(`Gently bend ${where(bend)}.`)
+    if (straighten.length) feedback.push(`Straighten ${where(straighten)}.`)
   }
   return feedback.slice(0, 2).length ? feedback.slice(0, 2) : ['Adjust your hand slightly toward the target position.']
 }
