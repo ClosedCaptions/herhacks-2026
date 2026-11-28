@@ -51,13 +51,13 @@ export function HandTrackingPreview({ className = '', autoStart = false, ...opti
                 y1={hand.landmarks[start]?.y}
                 x2={hand.landmarks[end]?.x}
                 y2={hand.landmarks[end]?.y}
-                stroke="#4ed3c0"
+                stroke="#227f76"
                 strokeWidth="0.006"
                 strokeLinecap="round"
               />
             ))}
             {hand.landmarks.map((point, index) => (
-              <circle key={index} cx={point.x} cy={point.y} r="0.008" fill="#f3b08b" />
+              <circle key={index} cx={point.x} cy={point.y} r="0.006" fill="#c46f58" />
             ))}
           </svg>
         ))}

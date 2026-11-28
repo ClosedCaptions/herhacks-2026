@@ -20,9 +20,9 @@ export function Exercise({ onComplete, onExit }: ExerciseProps) {
     <section className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-xs font-bold uppercase tracking-[0.2em] text-teal-700">Live session · Phase 2</p>
-          <h2 className="mt-2 text-3xl font-semibold tracking-tight text-teal-950">Tendon-gliding practice</h2>
-          <p className="mt-2 max-w-2xl text-base text-slate-600">
+          <p className="text-xs font-bold uppercase tracking-[0.2em] text-teal-700">Live session</p>
+          <h2 className="mt-1 text-2xl font-semibold tracking-tight text-teal-950">Tendon-gliding practice</h2>
+          <p className="mt-1 max-w-2xl text-sm text-slate-600">
             Keep your hand relaxed and comfortably in view. The motion map follows your live hand depth and articulation.
           </p>
         </div>

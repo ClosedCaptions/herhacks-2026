@@ -21,7 +21,7 @@ const JOINT_COLORS = [
 const PALM_CONNECTIONS = new Set(['5-9', '9-13', '13-17'])
 const BONE_SPECS = HAND_CONNECTIONS.map(([start, end]) => {
   const palm = start === 0 || PALM_CONNECTIONS.has(`${start}-${end}`)
-  const radius = palm ? 0.062 : start === 0 ? 0.052 : 0.044
+  const radius = palm ? 0.042 : start === 0 ? 0.036 : 0.03
   return { start, end, startRadius: radius, endRadius: radius * 0.7, palm }
 })
 
@@ -42,7 +42,6 @@ function toScenePoint(point: HandPoint, scale: number): THREE.Vector3 {
 function HandModel({ hand }: { hand: TrackedHand }) {
   const joints = useRef<(THREE.Mesh | null)[]>([])
   const bones = useRef<(THREE.Mesh | null)[]>([])
-  const palm = useRef<THREE.Mesh | null>(null)
   const smoothed = useRef<THREE.Vector3[]>([])
   const sceneScale = useRef(DEFAULT_SCALE)
   const targets = useMemo(() => Array.from({ length: 21 }, () => new THREE.Vector3()), [])
@@ -51,7 +50,7 @@ function HandModel({ hand }: { hand: TrackedHand }) {
   useFrame(() => {
     const landmarks = hand.worldLandmarks.length === 21 ? hand.worldLandmarks : fallbackLandmarks
     const palmLength = landmarks.length === 21 ? distance3D(landmarks[0], landmarks[9]) : 0
-    const targetScale = palmLength > 0.01 ? clamp(0.62 / palmLength, 5.5, 10.5) : DEFAULT_SCALE
+    const targetScale = palmLength > 0.01 ? clamp(0.72 / palmLength, 5.5, 11.5) : DEFAULT_SCALE
     sceneScale.current += (targetScale - sceneScale.current) * SCALE_SMOOTHING
 
     for (let index = 0; index < 21; index += 1) {
@@ -62,18 +61,6 @@ function HandModel({ hand }: { hand: TrackedHand }) {
       const previous = smoothed.current[index] ?? target.clone()
       smoothed.current[index] = previous.lerp(target, SMOOTHING)
       joint.position.copy(smoothed.current[index])
-    }
-
-    const palmMesh = palm.current
-    if (palmMesh) {
-      const mcpPoints = [5, 9, 13, 17]
-        .map((index) => joints.current[index]?.position)
-        .filter((point): point is THREE.Vector3 => Boolean(point))
-      if (mcpPoints.length === 4) {
-        const center = mcpPoints.reduce((sum, point) => sum.add(point.clone()), new THREE.Vector3()).multiplyScalar(0.25)
-        palmMesh.position.lerp(center, SMOOTHING)
-        palmMesh.scale.lerp(new THREE.Vector3(0.5, 0.34, 0.11), SMOOTHING)
-      }
     }
 
     const axis = new THREE.Vector3(0, 1, 0)
@@ -97,10 +84,6 @@ function HandModel({ hand }: { hand: TrackedHand }) {
 
   return (
     <group>
-      <mesh ref={palm}>
-        <sphereGeometry args={[1, 32, 20]} />
-        <meshStandardMaterial color="#eee9dd" roughness={0.48} metalness={0.03} transparent opacity={0.72} />
-      </mesh>
       {BONE_SPECS.map(({ start, end, startRadius, endRadius, palm: isPalm }, index) => (
         <mesh
           key={`bone-${start}-${end}`}
@@ -123,7 +106,7 @@ function HandModel({ hand }: { hand: TrackedHand }) {
             joints.current[index] = node
           }}
         >
-          <sphereGeometry args={[index === 0 ? 0.105 : index === 5 || index === 9 || index === 13 || index === 17 ? 0.09 : 0.072, 18, 18]} />
+          <sphereGeometry args={[index === 0 ? 0.07 : index === 5 || index === 9 || index === 13 || index === 17 ? 0.055 : 0.043, 16, 16]} />
           <meshStandardMaterial color={JOINT_COLORS[index]} roughness={0.3} metalness={0.12} />
         </mesh>
       ))}
@@ -160,7 +143,7 @@ export function Hand3DView({ hand, className = '' }: Hand3DViewProps) {
       </header>
       <div className="relative aspect-video overflow-hidden rounded-2xl bg-[#102f33] ring-1 ring-teal-900/15">
         <Canvas key={resetKey} dpr={[1, 2]}>
-          <PerspectiveCamera makeDefault position={[0, 0.08, 3.2]} fov={35} />
+          <PerspectiveCamera makeDefault position={[0, 0.02, 4.1]} fov={32} />
           <color attach="background" args={['#102f33']} />
           <hemisphereLight args={['#effdfa', '#17393c', 2.1]} />
           <directionalLight position={[2.5, 3.5, 4]} intensity={2.2} color="#fffaf0" />
@@ -183,9 +166,9 @@ export function Hand3DView({ hand, className = '' }: Hand3DViewProps) {
             enablePan={false}
             enableDamping
             dampingFactor={0.08}
-            minDistance={2.1}
-            maxDistance={5.5}
-            target={[0, 0, 0]}
+            minDistance={2.6}
+            maxDistance={6.5}
+            target={[0, 0.04, 0]}
           />
         </Canvas>
         {!hand && (
