@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Hand3DView, HandTrackingPreview } from '../../tracking'
+import { Hand3DView, HandSurfaceView, HandTrackingPreview } from '../../tracking'
 import type { HandTrackingFrame, TrackedHand } from '../../tracking'
 
 export interface ExerciseProps {
@@ -10,6 +10,7 @@ export interface ExerciseProps {
 export function Exercise({ onComplete, onExit }: ExerciseProps) {
   const [handsDetected, setHandsDetected] = useState(0)
   const [trackedHand, setTrackedHand] = useState<TrackedHand | null>(null)
+  const [renderer, setRenderer] = useState<'surface' | 'landmarks'>('surface')
 
   const handleFrame = (frame: HandTrackingFrame) => {
     setHandsDetected(frame.hands.length)
@@ -37,7 +38,20 @@ export function Exercise({ onComplete, onExit }: ExerciseProps) {
 
       <div className="grid items-start gap-4 xl:grid-cols-2">
         <HandTrackingPreview autoStart onFrame={handleFrame} />
-        <Hand3DView hand={trackedHand} />
+        {renderer === 'surface' ? (
+          <HandSurfaceView hand={trackedHand} onUseFallback={() => setRenderer('landmarks')} />
+        ) : (
+          <div className="space-y-2">
+            <Hand3DView hand={trackedHand} />
+            <button
+              type="button"
+              className="rounded-lg px-3 py-2 text-xs font-semibold text-teal-800 ring-1 ring-teal-700/25 hover:bg-teal-50"
+              onClick={() => setRenderer('surface')}
+            >
+              Return to digital hand
+            </button>
+          </div>
+        )}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-white px-4 py-3 shadow-sm ring-1 ring-teal-900/5" aria-live="polite">
         <div className="flex items-center gap-3 text-sm text-slate-600">

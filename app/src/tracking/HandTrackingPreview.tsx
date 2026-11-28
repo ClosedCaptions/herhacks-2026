@@ -5,9 +5,10 @@ import { useHandTracking, type UseHandTrackingOptions } from './useHandTracking'
 export interface HandTrackingPreviewProps extends Omit<UseHandTrackingOptions, 'videoRef'> {
   className?: string
   autoStart?: boolean
+  jointColors?: Partial<Record<number, string>>
 }
 
-export function HandTrackingPreview({ className = '', autoStart = false, ...options }: HandTrackingPreviewProps) {
+export function HandTrackingPreview({ className = '', autoStart = false, jointColors, ...options }: HandTrackingPreviewProps) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const tracking = useHandTracking({ ...options, videoRef })
 
@@ -52,12 +53,20 @@ export function HandTrackingPreview({ className = '', autoStart = false, ...opti
                 x2={hand.landmarks[end]?.x}
                 y2={hand.landmarks[end]?.y}
                 stroke="#227f76"
-                strokeWidth="0.006"
+                strokeWidth="0.004"
                 strokeLinecap="round"
               />
             ))}
             {hand.landmarks.map((point, index) => (
-              <circle key={index} cx={point.x} cy={point.y} r="0.006" fill="#c46f58" />
+              <circle
+                key={index}
+                cx={point.x}
+                cy={point.y}
+                r="0.009"
+                fill={jointColors?.[index] ?? '#FF765E'}
+                stroke="#ffffff"
+                strokeWidth="0.0025"
+              />
             ))}
           </svg>
         ))}
