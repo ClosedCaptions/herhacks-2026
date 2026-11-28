@@ -63,9 +63,10 @@ export function getCheckIns(): CheckInRecord[] {
   return (Array.isArray(data) ? [...data] : []).sort((a, b) => a.recordedAt.localeCompare(b.recordedAt))
 }
 
-export function saveCheckIn(symptoms: Symptoms): void {
-  const now = new Date().toISOString()
-  write(CHECKINS_KEY, [...getCheckIns(), { id: `checkin-${now}`, recordedAt: now, symptoms }])
+/** `at` lets the user log a past day; it defaults to now. */
+export function saveCheckIn(symptoms: Symptoms, at: Date = new Date()): void {
+  const recordedAt = at.toISOString()
+  write(CHECKINS_KEY, [...getCheckIns(), { id: `checkin-${recordedAt}-${Math.random().toString(36).slice(2, 6)}`, recordedAt, symptoms }])
 }
 
 const sameSymptoms = (a?: Symptoms, b?: Symptoms) =>

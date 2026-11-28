@@ -23,6 +23,28 @@ const SLIDERS: { key: SliderKey; label: string; hint: string }[] = [
   { key: 'pain', label: 'Pain', hint: 'Aching or sharp pain in hand or wrist' },
 ]
 
+const pad = (n: number) => String(n).padStart(2, '0')
+const toInputDate = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+const daysAgo = (n: number) => {
+  const d = new Date()
+  d.setDate(d.getDate() - n)
+  return toInputDate(d)
+}
+
+/** Today keeps the current time; a past day is recorded at midday. */
+function dateFromInput(value: string): Date {
+  const now = new Date()
+  if (!value || value >= toInputDate(now)) return now
+  const [y, m, d] = value.split('-').map(Number)
+  return new Date(y, m - 1, d, 12, 0, 0)
+}
+
+const DATE_CHOICES = [
+  { label: 'Today', days: 0 },
+  { label: 'Yesterday', days: 1 },
+  { label: '2 days ago', days: 2 },
+]
+
 function describe(value: number): string {
   if (value === 0) return 'None'
   if (value <= 3) return 'Mild'
@@ -45,6 +67,7 @@ export function CheckIn({ title, onSubmit }: CheckInProps) {
   const [values, setValues] = useState<Record<SliderKey, number>>({ tingling: 0, numbness: 0, pain: 0 })
   const [wokeAtNight, setWokeAtNight] = useState<boolean | null>(null)
 
+  const [dateValue, setDateValue] = useState(() => toInputDate(new Date()))
   const [voice, setVoice] = useState<'idle' | 'recording' | 'processing'>('idle')
   const [secondsLeft, setSecondsLeft] = useState(MAX_RECORD_SECONDS)
   const [voiceMessage, setVoiceMessage] = useState('')
@@ -129,6 +152,43 @@ export function CheckIn({ title, onSubmit }: CheckInProps) {
           </p>
         </div>
       )}
+
+      <fieldset className="mt-6 rounded-2xl bg-teal-50/60 p-5">
+        <legend className="px-1 text-2xl font-semibold text-teal-950">Which day is this for?</legend>
+        <div className="mt-3 grid gap-3 sm:grid-cols-3">
+          {DATE_CHOICES.map(({ label, days }) => {
+            const value = daysAgo(days)
+            const selected = dateValue === value
+            return (
+              <button
+                key={label}
+                type="button"
+                aria-pressed={selected}
+                onClick={() => setDateValue(value)}
+                className={`h-16 rounded-2xl text-xl font-bold ring-2 focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-teal-700 ${
+                  selected ? 'bg-teal-800 text-white ring-teal-800' : 'bg-white text-teal-950 ring-teal-700/40 hover:bg-teal-100'
+                }`}
+              >
+                {selected ? '✓ ' : ''}
+                {label}
+              </button>
+            )
+          })}
+        </div>
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <label htmlFor="checkin-date" className="text-lg font-medium text-teal-950">
+            Or pick another date:
+          </label>
+          <input
+            id="checkin-date"
+            type="date"
+            max={toInputDate(new Date())}
+            value={dateValue}
+            onChange={(e) => e.target.value && setDateValue(e.target.value)}
+            className="h-14 rounded-xl bg-white px-4 text-lg text-teal-950 ring-2 ring-teal-700/40 focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-teal-700"
+          />
+        </div>
+      </fieldset>
 
       <div className="mt-8 space-y-8">
         {SLIDERS.map(({ key, label, hint }) => {
@@ -220,7 +280,7 @@ export function CheckIn({ title, onSubmit }: CheckInProps) {
           className="h-20 flex-1 rounded-2xl bg-teal-800 px-6 text-2xl font-bold text-white hover:bg-teal-900 focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-teal-700"
           onClick={() => {
             const symptoms: Symptoms = { ...values, wokeAtNight: wokeAtNight ?? false }
-            saveCheckIn(symptoms) // shows on the dashboard right away
+            saveCheckIn(symptoms, dateFromInput(dateValue)) // shows on the dashboard right away
             onSubmit(symptoms)
           }}
         >
