@@ -1,16 +1,135 @@
-import type { Session } from '../../shared/types'
+import { useEffect, useState } from 'react'
+import { getCoachFeedback, getSafetyFlag, positionLabel } from '../../coach/coach'
+import { getSessions } from '../../data/storage'
+import type { CoachFeedback, Session, Symptoms } from '../../shared/types'
 
 export interface SessionCompleteProps {
   session: Session
 }
 
-export function SessionComplete({ session }: SessionCompleteProps) {
+const SYMPTOM_ROWS: { key: 'tingling' | 'numbness' | 'pain'; label: string }[] = [
+  { key: 'tingling', label: 'Tingling' },
+  { key: 'numbness', label: 'Numbness' },
+  { key: 'pain', label: 'Pain' },
+]
+
+function SymptomChange({ before, after }: { before?: Symptoms; after?: Symptoms }) {
+  if (!before && !after) {
+    return <p className="text-lg text-slate-700">No symptom check-in was recorded for this session.</p>
+  }
   return (
-    <section className="rounded-3xl bg-white p-8 shadow-sm ring-1 ring-teal-900/5">
-      <p className="text-sm font-semibold uppercase tracking-[0.18em] text-teal-700">Complete</p>
-      <h2 className="mt-2 text-3xl font-semibold text-teal-950">Session complete</h2>
-      <p className="mt-3 text-slate-600">
-        {session.repetitions} repetitions recorded. Detailed results will be added in Phase 4.
+    <ul className="grid gap-3 sm:grid-cols-3">
+      {SYMPTOM_ROWS.map(({ key, label }) => (
+        <li key={key} className="rounded-2xl bg-teal-50 p-4 text-lg text-teal-950">
+          <span className="block font-semibold">{label}</span>
+          {before && after ? `${before[key]} → ${after[key]}` : `${(before ?? after)![key]} / 10`}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+export function SessionComplete({ session }: SessionCompleteProps) {
+  const [feedback, setFeedback] = useState<CoachFeedback | null>(null)
+
+  // Include this session even if it has not been saved yet.
+  const saved = getSessions()
+  const all = saved.some((s) => s.id === session.id) ? saved : [...saved, session]
+  const safety = getSafetyFlag(all)
+
+  useEffect(() => {
+    let cancelled = false
+    getCoachFeedback(session, all)
+      .then((f) => !cancelled && setFeedback(f))
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session.id])
+
+  const positions = session.positions ?? []
+
+  return (
+    <section className="space-y-6">
+      <div className="rounded-3xl bg-white p-6 shadow-sm ring-1 ring-teal-900/5 sm:p-10">
+        <p className="text-base font-semibold uppercase tracking-[0.18em] text-teal-800">Complete</p>
+        <h2 className="mt-2 text-3xl font-semibold text-teal-950">Session complete. Well done!</h2>
+        <p className="mt-3 text-xl text-slate-800">
+          {session.repetitions} repetitions · overall form {Math.round(session.formScore)}/100
+        </p>
+        {session.grip && (
+          <p className="mt-1 text-lg text-slate-700">
+            Grip: max {session.grip.maximumKg.toFixed(1)} kg
+            {session.grip.averageKg != null && `, average ${session.grip.averageKg.toFixed(1)} kg`}
+          </p>
+        )}
+
+        <h3 className="mt-8 text-xl font-semibold text-teal-950">Form by position</h3>
+        {positions.length ? (
+          <ul className="mt-3 space-y-3">
+            {positions.map((p) => (
+              <li key={p.position} className="rounded-2xl bg-teal-50 p-4">
+                <div className="flex items-baseline justify-between gap-4 text-lg text-teal-950">
+                  <span className="font-semibold">{positionLabel(p.position)}</span>
+                  <span>
+                    {p.repetitions} reps · form {Math.round(p.formScore)}
+                  </span>
+                </div>
+                <div
+                  className="mt-2 h-3 overflow-hidden rounded-full bg-teal-200"
+                  role="img"
+                  aria-label={`Form score ${Math.round(p.formScore)} out of 100`}
+                >
+                  <div className="h-full rounded-full bg-teal-700" style={{ width: `${Math.min(100, Math.max(0, p.formScore))}%` }} />
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-3 text-lg text-slate-700">No position details were recorded.</p>
+        )}
+
+        <h3 className="mt-8 text-xl font-semibold text-teal-950">How you felt (before → after)</h3>
+        <div className="mt-3">
+          <SymptomChange before={session.symptomsBefore} after={session.symptomsAfter} />
+        </div>
+      </div>
+
+      <div className="rounded-3xl bg-white p-6 shadow-sm ring-1 ring-teal-900/5 sm:p-10" aria-live="polite">
+        <h3 className="text-xl font-semibold text-teal-950">Your coach says</h3>
+        {feedback ? (
+          <div className="mt-3 space-y-3 text-lg text-slate-800">
+            <p>{feedback.summary}</p>
+            <p>
+              <strong className="text-teal-900">Win: </strong>
+              {feedback.win}
+            </p>
+            <p>
+              <strong className="text-teal-900">Focus next: </strong>
+              {feedback.focus_next}
+            </p>
+            <p>
+              <strong className="text-teal-900">Symptoms: </strong>
+              {feedback.symptom_trend}
+            </p>
+            <p className="font-medium text-teal-900">{feedback.encouragement}</p>
+          </div>
+        ) : (
+          <p className="mt-3 text-lg text-slate-600">Preparing your feedback…</p>
+        )}
+      </div>
+
+      {safety && (
+        <div role="note" className="rounded-3xl border-2 border-orange-400 bg-orange-50 p-6 sm:p-8">
+          <h3 className="text-xl font-semibold text-orange-900">Worth a conversation with a professional</h3>
+          <p className="mt-2 text-lg text-orange-950">{safety}</p>
+        </div>
+      )}
+
+      <p className="px-2 text-base text-slate-600">
+        This app offers general exercise guidance only. It is not medical advice and cannot diagnose or treat any
+        condition. Talk to a doctor or hand therapist about your symptoms.
       </p>
     </section>
   )
