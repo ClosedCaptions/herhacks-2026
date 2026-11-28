@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { HAND_CONNECTIONS } from './geometry'
 import { useHandTracking, type UseHandTrackingOptions } from './useHandTracking'
 
@@ -10,11 +10,23 @@ export interface HandTrackingPreviewProps extends Omit<UseHandTrackingOptions, '
 
 export function HandTrackingPreview({ className = '', autoStart = false, jointColors, ...options }: HandTrackingPreviewProps) {
   const videoRef = useRef<HTMLVideoElement>(null)
+  const overlayRef = useRef<SVGSVGElement>(null)
+  const [aspectRatio, setAspectRatio] = useState(16 / 9)
   const tracking = useHandTracking({ ...options, videoRef })
 
   useEffect(() => {
     if (autoStart) void tracking.start()
   }, [autoStart, tracking.start])
+
+  useEffect(() => {
+    const element = overlayRef.current?.parentElement
+    if (!element) return
+    const updateRatio = () => setAspectRatio(element.clientWidth / Math.max(1, element.clientHeight))
+    updateRatio()
+    const observer = new ResizeObserver(updateRatio)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
 
   return (
     <section className={`rounded-3xl bg-white p-4 shadow-sm ring-1 ring-teal-900/5 sm:p-5 ${className}`}>
@@ -39,6 +51,7 @@ export function HandTrackingPreview({ className = '', autoStart = false, jointCo
         />
         {tracking.frame?.hands.map((hand) => (
           <svg
+            ref={overlayRef}
             key={`${hand.handedness}-${hand.landmarks[0]?.x ?? 0}`}
             viewBox="0 0 1 1"
             preserveAspectRatio="none"
@@ -58,11 +71,12 @@ export function HandTrackingPreview({ className = '', autoStart = false, jointCo
               />
             ))}
             {hand.landmarks.map((point, index) => (
-              <circle
+              <ellipse
                 key={index}
                 cx={point.x}
                 cy={point.y}
-                r="0.009"
+                rx="0.009"
+                ry={0.009 * aspectRatio}
                 fill={jointColors?.[index] ?? '#FF765E'}
                 stroke="#ffffff"
                 strokeWidth="0.0025"
