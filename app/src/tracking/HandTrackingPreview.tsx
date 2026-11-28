@@ -16,8 +16,18 @@ export function HandTrackingPreview({ className = '', autoStart = false, ...opti
   }, [autoStart, tracking.start])
 
   return (
-    <section className={`space-y-3 ${className}`}>
-      <div className="relative aspect-video overflow-hidden rounded-3xl bg-slate-950 shadow-sm">
+    <section className={`rounded-3xl bg-white p-4 shadow-sm ring-1 ring-teal-900/5 sm:p-5 ${className}`}>
+      <header className="flex items-center justify-between gap-3 pb-3">
+        <div>
+          <p className="text-xs font-bold uppercase tracking-[0.18em] text-teal-700">Camera view</p>
+          <p className="mt-1 text-base font-semibold text-teal-950">Live hand tracking</p>
+        </div>
+        <div className="flex items-center gap-2 text-xs font-semibold text-slate-600" aria-live="polite">
+          <span className={`h-2 w-2 rounded-full ${tracking.status === 'running' ? 'bg-emerald-500' : tracking.status === 'error' ? 'bg-orange-500' : 'bg-slate-300'}`} />
+          {tracking.status === 'running' ? 'Live' : tracking.status === 'loading' ? 'Starting' : tracking.status === 'error' ? 'Needs attention' : 'Ready'}
+        </div>
+      </header>
+      <div className="relative aspect-video overflow-hidden rounded-2xl bg-slate-950 shadow-sm">
         <video
           ref={videoRef}
           className="h-full w-full scale-x-[-1] object-cover"
@@ -42,12 +52,12 @@ export function HandTrackingPreview({ className = '', autoStart = false, ...opti
                 x2={hand.landmarks[end]?.x}
                 y2={hand.landmarks[end]?.y}
                 stroke="#4ed3c0"
-                strokeWidth="0.012"
+                strokeWidth="0.006"
                 strokeLinecap="round"
               />
             ))}
             {hand.landmarks.map((point, index) => (
-              <circle key={index} cx={point.x} cy={point.y} r="0.012" fill="#fb725c" />
+              <circle key={index} cx={point.x} cy={point.y} r="0.008" fill="#f3b08b" />
             ))}
           </svg>
         ))}
@@ -67,7 +77,7 @@ export function HandTrackingPreview({ className = '', autoStart = false, ...opti
           </div>
         )}
       </div>
-      <p className="text-sm text-slate-600" aria-live="polite">
+      <p className="pt-2 text-xs text-slate-500" aria-live="polite">
         {tracking.frame?.hands.length ? `${tracking.frame.hands.length} hand detected` : 'Place one hand in view of the camera.'}
       </p>
     </section>
