@@ -8,9 +8,17 @@ export interface ReferencePosePoint {
   z: number
 }
 
-const FINGER_BASES = [0.43, 0.14, -0.14, -0.42]
+// Canonical right-hand palm coordinates. Keep the MCP anchors compact so the
+// reference hand has a palm, rather than four posts spanning the viewport.
+const FINGER_BASES = [0.265, 0.085, -0.09, -0.25]
+const FINGER_SPREAD = [5, 1, -2, -7]
 const FINGER_CHAINS = [[5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16], [17, 18, 19, 20]]
-const SEGMENT_LENGTHS = [0.31, 0.27, 0.22]
+const SEGMENT_LENGTHS = [
+  [0.30, 0.24, 0.18],
+  [0.32, 0.25, 0.19],
+  [0.30, 0.23, 0.17],
+  [0.26, 0.20, 0.15],
+] as const
 
 const FLEXION: Record<TendonPosition, [number, number, number]> = {
   STRAIGHT: [0, 0, 0],
@@ -34,23 +42,29 @@ function makeCanonicalPose(position: TendonPosition): ReferencePosePoint[] {
     // kinematic variation of the same hand rather than unrelated coordinates.
     let current = point(FINGER_BASES[fingerIndex], -0.08, 0)
     points[chain[0]] = current
-    let heading = 0
+    let heading = FINGER_SPREAD[fingerIndex]
     // Flex toward the palm center so curled poses stay anatomically compact.
     const bendDirection = FINGER_BASES[fingerIndex] >= 0 ? -1 : 1
     FLEXION[position].forEach((flexion, segmentIndex) => {
-      heading += flexion * bendDirection
+      // Tabletop flexes at the MCP into depth, then keeps the IP joints
+      // extended. This avoids spreading the fingers sideways like a cage
+      // while preserving the intended 3D MCP angle.
+      const depthHeading = position === 'TABLETOP' ? FLEXION[position][0] : 0
+      if (position !== 'TABLETOP') heading += flexion * bendDirection
       const radians = (heading * Math.PI) / 180
+      const depthRadians = (depthHeading * Math.PI) / 180
+      const length = SEGMENT_LENGTHS[fingerIndex][segmentIndex]
       current = point(
-        current.x + Math.sin(radians) * SEGMENT_LENGTHS[segmentIndex],
-        current.y - Math.cos(radians) * SEGMENT_LENGTHS[segmentIndex],
-        0,
+        current.x + Math.sin(radians) * Math.cos(depthRadians) * length,
+        current.y - Math.cos(radians) * Math.cos(depthRadians) * length,
+        current.z + Math.sin(depthRadians) * length,
       )
       points[chain[segmentIndex + 1]] = current
     })
   })
 
-  const thumbStraight = [point(0.18, 0.03, 0.04), point(0.40, -0.02, 0.04), point(0.53, -0.22, 0.04), point(0.57, -0.43, 0.04)]
-  const thumbAcrossPalm = [point(0.18, 0.03, 0.04), point(0.38, -0.08, 0.04), point(0.18, -0.34, 0.04), point(-0.02, -0.39, 0.04)]
+  const thumbStraight = [point(0.14, 0.01, 0.04), point(0.30, -0.05, 0.04), point(0.40, -0.20, 0.04), point(0.43, -0.36, 0.04)]
+  const thumbAcrossPalm = [point(0.14, 0.01, 0.04), point(0.29, -0.08, 0.04), point(0.13, -0.28, 0.04), point(-0.03, -0.34, 0.04)]
   ;[1, 2, 3, 4].forEach((index, offset) => { points[index] = (position === 'FULL_FIST' || position === 'STRAIGHT_FIST' ? thumbAcrossPalm : thumbStraight)[offset] })
   return points
 }

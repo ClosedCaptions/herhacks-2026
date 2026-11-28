@@ -21,7 +21,7 @@ export interface HandTubesViewProps {
 const DEFAULT_SCALE = 4
 const LANDMARK_SMOOTHING = 0.28
 const FRAME_SMOOTHING = 0.12
-const TARGET_HAND_HEIGHT = 1.68
+const TARGET_HAND_HEIGHT = 1.62
 const JOINT_INDICES = [5, 9, 13, 17]
 const PALM_CONNECTIONS = new Set(['0-5', '0-9', '0-13', '0-17', '5-9', '9-13', '13-17'])
 
@@ -52,7 +52,10 @@ function getSceneFrame(landmarks: HandPoint[]): SceneFrame {
 
   const min = points.reduce((value, point) => value.min(point), points[0].clone())
   const max = points.reduce((value, point) => value.max(point), points[0].clone())
-  const height = Math.max(max.y - min.y, max.x - min.x, max.z - min.z, 0.05)
+  // Frame from vertical hand height so a compact curled pose does not become
+  // a wide, undersized cage. The narrower anatomical anchors keep width in
+  // bounds while all three axes retain the same scale.
+  const height = Math.max(max.y - min.y, (max.x - min.x) * 0.75, (max.z - min.z) * 0.75, 0.05)
   return {
     scale: clamp(TARGET_HAND_HEIGHT / height, 1, 30),
     center: min.add(max).multiplyScalar(0.5),
@@ -246,15 +249,15 @@ export function HandTubesView({ hand, className = '', variant = 'live', ghostHan
       </header>
       <div className="relative aspect-video overflow-hidden rounded-2xl bg-[#102f33] ring-1 ring-teal-900/15">
         <Canvas key={resetKey} dpr={[1, 2]}>
-          <PerspectiveCamera makeDefault position={[0, 0.02, 4.1]} fov={32} />
+          <PerspectiveCamera makeDefault position={[2.15, 0.7, 4.7]} fov={34} />
           <color attach="background" args={['#102f33']} />
           <hemisphereLight args={['#effdfa', '#17393c', 2.1]} />
           <directionalLight position={[2.5, 3.5, 4]} intensity={2.2} color="#fffaf0" />
           <directionalLight position={[-3, 1.5, -2]} intensity={1.1} color="#72d7c7" />
-          <Grid position={[0, -1.08, 0]} args={[5, 5]} cellSize={0.25} cellThickness={0.4} cellColor="#2b5e60" sectionSize={1} sectionThickness={0.85} sectionColor="#4b8580" fadeDistance={4.5} fadeStrength={1.25} infiniteGrid />
+          <Grid position={[0, -1.02, 0]} args={[5, 5]} cellSize={0.25} cellThickness={0.4} cellColor="#2b5e60" sectionSize={1} sectionThickness={0.85} sectionColor="#4b8580" fadeDistance={4.5} fadeStrength={1.25} infiniteGrid />
           {hand && <HandTubesModel hand={hand} variant={variant} jointColors={jointColors} replayToken={replayToken} replayFrom={replayFrom} frameHand={frameHand} />}
           {!isReference && ghostHand && <HandTubesModel hand={ghostHand} variant="ghost" frameHand={frameHand ?? hand} />}
-          <OrbitControls enablePan={false} enableDamping dampingFactor={0.08} minDistance={2.6} maxDistance={6.5} target={[0, 0.04, 0]} />
+          <OrbitControls enablePan={false} enableDamping dampingFactor={0.08} minDistance={2.8} maxDistance={6.5} target={[0, -0.08, 0]} />
         </Canvas>
         {!hand && !isReference && <div className="pointer-events-none absolute inset-x-0 bottom-4 text-center text-sm text-teal-100/80">Tracking paused — place one hand in the webcam view.</div>}
       </div>

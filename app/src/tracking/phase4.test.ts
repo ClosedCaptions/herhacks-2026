@@ -12,16 +12,21 @@ const poses = REFERENCE_POSITIONS.map((position) => [position, getReferencePose(
 equal(poses.length, 5, 'all five target positions need a reference pose')
 const serialized = new Set<string>()
 const chains = [[5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16], [17, 18, 19, 20]]
-const expectedLengths = [0.31, 0.27, 0.22]
+const expectedLengths = [
+  [0.30, 0.24, 0.18],
+  [0.32, 0.25, 0.19],
+  [0.30, 0.23, 0.17],
+  [0.26, 0.20, 0.15],
+]
 
 for (const [position, pose] of poses) {
   equal(pose.length, 21, `${position} should contain all 21 landmarks`)
   ok(pose.every((landmark) => Object.values(landmark).every(Number.isFinite)), `${position} contains invalid landmark coordinates`)
   ok(calculateFingerAngles(pose as unknown as HandPoint[]).valid, `${position} should provide valid finger-joint geometry`)
   serialized.add(JSON.stringify(pose))
-  chains.forEach((chain) => chain.slice(0, -1).forEach((index, segment) => {
+  chains.forEach((chain, fingerIndex) => chain.slice(0, -1).forEach((index, segment) => {
     const actualLength = distance3D(pose[index] as unknown as HandPoint, pose[chain[segment + 1]] as unknown as HandPoint)
-    ok(Math.abs(actualLength - expectedLengths[segment]) < 0.000001, `${position} should preserve fixed forward-kinematic bone lengths`)
+    ok(Math.abs(actualLength - expectedLengths[fingerIndex][segment]) < 0.000001, `${position} should preserve fixed forward-kinematic bone lengths`)
   }))
   const referenceHand = createReferenceHand(position, 'Right')
   equal(referenceHand.handedness, 'Right')

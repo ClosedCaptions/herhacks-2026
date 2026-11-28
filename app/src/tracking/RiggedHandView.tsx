@@ -69,6 +69,8 @@ interface RigState {
   bones: { bone: THREE.Bone; start: number; end: number; restChildDirection: THREE.Vector3; restWorldQuaternion: THREE.Quaternion }[]
   restRootQuaternion: THREE.Quaternion
   restBasis: THREE.Quaternion
+  restBoneQuaternions: THREE.Quaternion[]
+  center: THREE.Vector3
   scale: number
 }
 
@@ -102,6 +104,7 @@ function prepareRig(gltf: GLTF): RigState {
   const restPinky = findBone('pinky_01_r').getWorldPosition(new THREE.Vector3())
   const restBasis = makeBasis(restIndex.clone().sub(restPinky), restMiddle.clone().sub(restRoot))
   const bounds = new THREE.Box3().setFromObject(scene)
+  const center = bounds.getCenter(new THREE.Vector3())
   const height = Math.max(bounds.getSize(new THREE.Vector3()).y, 0.001)
 
   return {
@@ -110,8 +113,20 @@ function prepareRig(gltf: GLTF): RigState {
     bones,
     restRootQuaternion: root.quaternion.clone(),
     restBasis,
+    restBoneQuaternions: bones.map(({ bone }) => bone.quaternion.clone()),
+    center,
     scale: MODEL_HEIGHT / height,
   }
+}
+
+function applyRestPose(rig: RigState, group: THREE.Group, hand: TrackedHand): void {
+  const mirrored = hand.handedness === 'Left'
+  group.quaternion.identity()
+  group.scale.set(mirrored ? -rig.scale : rig.scale, rig.scale, rig.scale)
+  group.position.set(-rig.center.x * group.scale.x, -rig.center.y * group.scale.y, -rig.center.z * group.scale.z)
+  rig.root.quaternion.copy(rig.restRootQuaternion)
+  rig.bones.forEach(({ bone }, index) => bone.quaternion.copy(rig.restBoneQuaternions[index]))
+  group.updateMatrixWorld(true)
 }
 
 function updateRig(rig: RigState, group: THREE.Group, hand: TrackedHand, variant: RiggedHandVariant, replayFrom?: THREE.Vector3[], replayProgress = 1): void {
@@ -124,6 +139,7 @@ function updateRig(rig: RigState, group: THREE.Group, hand: TrackedHand, variant
   group.quaternion.slerp(targetGroupQuaternion, MOTION_SMOOTHING)
   const mirrored = hand.handedness === 'Left'
   group.scale.set(mirrored ? -rig.scale : rig.scale, rig.scale, rig.scale)
+  group.position.set(-rig.center.x * group.scale.x, -rig.center.y * group.scale.y, -rig.center.z * group.scale.z)
 
   rig.root.quaternion.slerp(rig.restRootQuaternion, MOTION_SMOOTHING)
   group.updateMatrixWorld(true)
@@ -159,7 +175,7 @@ function updateRig(rig: RigState, group: THREE.Group, hand: TrackedHand, variant
   })
 }
 
-function RiggedHandModel({ hand, variant, replayToken = 0, replayFrom }: { hand: TrackedHand; variant: RiggedHandVariant; replayToken?: number; replayFrom?: TrackedHand | null }) {
+function RiggedHandModel({ hand, variant, replayToken = 0, replayFrom, restPose = false }: { hand: TrackedHand; variant: RiggedHandVariant; replayToken?: number; replayFrom?: TrackedHand | null; restPose?: boolean }) {
   const gltf = useLoader(GLTFLoader, MODEL_URL) as GLTF
   const rig = useMemo(() => prepareRig(gltf), [gltf])
   const group = useRef<THREE.Group>(null)
@@ -172,6 +188,10 @@ function RiggedHandModel({ hand, variant, replayToken = 0, replayFrom }: { hand:
 
   useFrame(() => {
     if (!group.current) return
+    if (restPose) {
+      applyRestPose(rig, group.current, hand)
+      return
+    }
     const progress = replay.current ? Math.min(1, (performance.now() - replay.current.startedAt) / 900) : 1
     updateRig(rig, group.current, hand, variant, replay.current?.from, progress)
     if (replay.current && progress >= 1) replay.current = null
@@ -185,19 +205,20 @@ interface RiggedCanvasProps {
   variant: RiggedHandVariant
   replayToken?: number
   replayFrom?: TrackedHand | null
+  restPose?: boolean
 }
 
-function RiggedCanvas({ hand, variant, replayToken, replayFrom }: RiggedCanvasProps) {
+function RiggedCanvas({ hand, variant, replayToken, replayFrom, restPose = false }: RiggedCanvasProps) {
   return (
     <Canvas dpr={[1, 2]}>
-      <PerspectiveCamera makeDefault position={[0, 0.02, 4.1]} fov={32} />
+      <PerspectiveCamera makeDefault position={[2.15, 0.7, 4.7]} fov={34} />
       <color attach="background" args={['#102f33']} />
       <hemisphereLight args={['#effdfa', '#17393c', 2.1]} />
       <directionalLight position={[2.5, 3.5, 4]} intensity={2.2} color="#fffaf0" />
       <directionalLight position={[-3, 1.5, -2]} intensity={1.1} color="#72d7c7" />
-      <Grid position={[0, -1.08, 0]} args={[5, 5]} cellSize={0.25} cellThickness={0.4} cellColor="#2b5e60" sectionSize={1} sectionThickness={0.85} sectionColor="#4b8580" fadeDistance={4.5} fadeStrength={1.25} infiniteGrid />
-      {hand && <RiggedHandModel hand={hand} variant={variant} replayToken={replayToken} replayFrom={replayFrom} />}
-      <OrbitControls enablePan={false} enableDamping dampingFactor={0.08} minDistance={2.6} maxDistance={6.5} target={[0, 0.04, 0]} />
+      <Grid position={[0, -1.02, 0]} args={[5, 5]} cellSize={0.25} cellThickness={0.4} cellColor="#2b5e60" sectionSize={1} sectionThickness={0.85} sectionColor="#4b8580" fadeDistance={4.5} fadeStrength={1.25} infiniteGrid />
+      {hand && <RiggedHandModel hand={hand} variant={variant} replayToken={replayToken} replayFrom={replayFrom} restPose={restPose} />}
+      <OrbitControls enablePan={false} enableDamping dampingFactor={0.08} minDistance={2.8} maxDistance={6.5} target={[0, -0.08, 0]} />
     </Canvas>
   )
 }
@@ -221,6 +242,8 @@ class RiggedErrorBoundary extends Component<{ onError?: (error?: Error) => void;
 
 export function RiggedHandView({ hand, variant = 'live', replayToken = 0, replayFrom, onReplay, onError }: RiggedHandViewProps) {
   const [resetKey, setResetKey] = useState(0)
+  const [restPose, setRestPose] = useState(false)
+  const poseTestMode = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('poseTest')
   const title = variant === 'reference' ? 'Reference hand' : 'Anatomical hand'
   return (
     <section className="flex h-full flex-col rounded-3xl bg-white p-4 shadow-sm ring-1 ring-teal-900/5 sm:p-5" aria-label={`${title} 3D visualization`}>
@@ -234,11 +257,12 @@ export function RiggedHandView({ hand, variant = 'live', replayToken = 0, replay
       <div className="relative aspect-video overflow-hidden rounded-2xl bg-[#102f33] ring-1 ring-teal-900/15">
         <RiggedErrorBoundary onError={onError}>
           <Suspense fallback={<div className="absolute inset-0 grid place-items-center text-sm text-teal-100">Loading anatomical hand…</div>}>
-            <RiggedCanvas key={resetKey} hand={hand} variant={variant} replayToken={replayToken} replayFrom={replayFrom} />
+            <RiggedCanvas key={resetKey} hand={hand} variant={variant} replayToken={replayToken} replayFrom={replayFrom} restPose={poseTestMode && variant === 'reference' && restPose} />
           </Suspense>
         </RiggedErrorBoundary>
         {!hand && <div className="pointer-events-none absolute inset-x-0 bottom-4 text-center text-sm text-teal-100/80">Tracking paused — place one hand in the webcam view.</div>}
       </div>
+      {poseTestMode && variant === 'reference' && <div className="flex items-center gap-2 px-1 pt-2 text-[11px] text-slate-500" aria-label="Temporary anatomical pose test"><span className="font-semibold text-slate-600">Mesh test:</span><button type="button" className={`rounded-md px-2 py-1 ring-1 ring-slate-300 ${restPose ? 'bg-slate-100 text-slate-800' : 'hover:bg-slate-50'}`} onClick={() => setRestPose(true)}>Untouched rest pose</button><button type="button" className={`rounded-md px-2 py-1 ring-1 ring-slate-300 ${!restPose ? 'bg-slate-100 text-slate-800' : 'hover:bg-slate-50'}`} onClick={() => setRestPose(false)}>Tracked pose</button></div>}
       <p className="px-1 pt-2 text-xs text-slate-500">{variant === 'reference' ? 'Prebuilt anatomy · Follow the demonstrated position' : 'Prebuilt anatomy · Live articulated hand'}</p>
     </section>
   )

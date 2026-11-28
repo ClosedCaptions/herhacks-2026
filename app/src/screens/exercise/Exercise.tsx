@@ -33,6 +33,7 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
   const [handedness, setHandedness] = useState<Handedness>('Right')
   const [replayToken, setReplayToken] = useState(0)
   const [renderer, setRenderer] = useState<'rigged' | 'tubes'>('rigged')
+  const poseTestMode = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('poseTest')
   const stabilizer = useRef(new PositionStabilizer(4))
   const holdTimer = useRef(new HoldTimer(holdDurationMs))
   const sequence = useRef(new SequenceCounter(POSITIONS))
@@ -86,6 +87,14 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
     setPaused((value) => !value)
   }
 
+  const selectTestPose = (index: number) => {
+    holdTimer.current.reset()
+    stabilizer.current.reset()
+    setHoldProgress(0)
+    setAnalysis(null)
+    setTargetIndex(index)
+  }
+
   const trackingLabel = !handsDetected ? 'Tracking lost' : paused ? 'Paused' : 'Tracking active'
   const trackingColour = !handsDetected ? 'bg-orange-400' : paused ? 'bg-amber-400' : 'bg-emerald-500'
   const detectedLabel = analysis ? positionLabel(analysis.position) : 'Unknown position'
@@ -115,6 +124,8 @@ export function Exercise({ onComplete, onExit, holdDurationMs = 2000, targetSequ
           <button type="button" className={`rounded-lg px-3 py-2 text-sm font-semibold ${renderer === 'tubes' ? 'bg-teal-800 text-white shadow-sm' : 'text-teal-800 hover:bg-white'}`} onClick={() => setRenderer('tubes')}>Simple</button>
         </div>
       </div>
+
+      {poseTestMode && <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-dashed border-orange-300 bg-orange-50 px-4 py-3 text-sm" aria-label="Temporary pose test controls"><span className="font-semibold text-orange-900">Pose test mode</span>{POSITIONS.map((position, index) => <button key={position} type="button" className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold ${index === targetIndex ? 'bg-orange-600 text-white' : 'bg-white text-orange-900 ring-1 ring-orange-300'}`} onClick={() => selectTestPose(index)}>{index + 1}. {position.replace('_', ' ')}</button>)}</div>}
 
       <div className="grid items-stretch gap-4 xl:grid-cols-3">
         <HandTrackingPreview autoStart onFrame={handleFrame} jointColors={analysis?.jointColors} />
