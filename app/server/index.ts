@@ -112,6 +112,38 @@ app.post('/api/coach', async (req, res) => {
   }
 })
 
+const evalSchema = {
+  type: Type.OBJECT,
+  properties: {
+    headline: { type: Type.STRING, description: 'One short sentence rating how this exercise is going.' },
+    details: { type: Type.ARRAY, items: { type: Type.STRING }, description: '2 to 4 short findings with numbers from the data.' },
+    next_step: { type: Type.STRING, description: 'One specific, gentle suggestion for next time.' },
+  },
+  required: ['headline', 'details', 'next_step'],
+}
+
+app.post('/api/evaluate', async (req, res) => {
+  const { exercise, points } = req.body ?? {}
+  if (typeof exercise !== 'string' || !Array.isArray(points) || !points.length) return res.status(400).json({ error: 'exercise and points required' })
+  if (!ai) return res.status(503).json({ error: 'AI not configured' })
+  const clean = points
+    .slice(-60)
+    .filter((p: any) => p && typeof p.form === 'number')
+    .map((p: any) => ({ date: String(p.date).slice(0, 10), form_score: p.form, reps: p.reps }))
+  try {
+    const out = await generate(
+      `Evaluate how the user is doing on this exercise: ${exercise.slice(0, 60)}.
+` +
+        `Form scores run 0 to 100 (higher is better). Results, oldest first: ${JSON.stringify(clean)}`,
+      evalSchema,
+    )
+    res.json(out)
+  } catch (err) {
+    console.error('evaluate failed:', err instanceof Error ? err.message : err)
+    res.status(502).json({ error: 'AI request failed' })
+  }
+})
+
 app.post('/api/weekly', async (req, res) => {
   const { sessions } = req.body ?? {}
   if (!Array.isArray(sessions) || !sessions.length) return res.status(400).json({ error: 'sessions required' })

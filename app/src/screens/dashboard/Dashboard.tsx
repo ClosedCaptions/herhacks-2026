@@ -12,6 +12,7 @@ import {
 import { getSafetyFlag, getWeeklySummary, getWeeklySummaryAI, positionLabel, type WeeklySummary } from '../../coach/coach'
 import { DEMO_SCENARIOS, clearAll, getCheckIns, getSessions, loadDemoData, type DemoScenario } from '../../data/storage'
 import type { Session, Symptoms, TendonPosition } from '../../shared/types'
+import { ImportData } from './ImportData'
 
 export interface DashboardProps {
   onStartSession?: () => void
@@ -193,6 +194,7 @@ export function Dashboard({ onStartSession }: DashboardProps) {
 
   if (!sessions.length && !checkIns.length) {
     return (
+      <div className="space-y-6">
       <section className="rounded-3xl bg-white p-8 text-center shadow-sm ring-1 ring-teal-900/5 sm:p-12">
         <p className="text-base font-semibold uppercase tracking-[0.18em] text-teal-800">Dashboard</p>
         <h2 className="mt-2 text-3xl font-semibold text-teal-950">No sessions yet</h2>
@@ -207,6 +209,8 @@ export function Dashboard({ onStartSession }: DashboardProps) {
           {demoLoader}
         </div>
       </section>
+      <ImportData sessions={sessions} onImported={refresh} />
+      </div>
     )
   }
 
@@ -369,6 +373,8 @@ export function Dashboard({ onStartSession }: DashboardProps) {
 
         </>
       )}
+
+      <ImportData sessions={sessions} onImported={refresh} />
 
       <p className="px-2 text-base text-slate-600">
         General exercise guidance only. Not medical advice. Talk to a doctor or hand therapist about your symptoms.
